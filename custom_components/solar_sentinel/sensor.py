@@ -267,7 +267,7 @@ class Forecast(SensorEntity):
         if self.closed:
             return
         engine = {
-            "version": 3,
+            "version": 2,
             "status": status,
             "ts": int(datetime.now(UTC).timestamp()),
             "settings": self.settings,
