@@ -1,7 +1,7 @@
 {
   "name": "Solar Sentinel",
   "content_in_root": false,
-  "filename": "solar-sentinel.js",
+  "filename": "custom_components/solar_sentinel/www/solar-sentinel.js",
   "render_readme": true,
   "homeassistant": "2026.11.0"
 }
