@@ -1,49 +1,56 @@
 # Solar Sentinel
 
-Battery forecasting and energy insights for Home Assistant. Read-only.
+Battery forecasting and energy insights for Home Assistant. Read-only, local-first.
 
 ## Features
 
-- Battery forecast graph with morning target
-- Surplus budget (30 min / 1 h / 2 h / 4 h / until sunset) based on forecast solar
-- Real sensors: Surplus Next Hour, Surplus Until Sunset, Time Until Grid
-- `can_run` service to check if a load fits the morning target
+- Battery forecast graph with morning target and cautious/optimistic range (backend series + JS fallback)
+- Surplus gauges: live **PV Surplus Now** (uncurtailed forecast PV − load − geyser), **Spare Solar Next Hour**, and **Morning-target budget** (30 min / 1 h / 2 h / 4 h / until sunset)
+- Real sensors: PV Surplus Now, Spare Solar Next Hour, Surplus Next Hour, Surplus Until Sunset, Time Until Grid
+- Load banner for high load / reduction guidance, Tomorrow Outlook, and Best Load Windows
+- Learned hourly solar curve (excluding throttled hours when the battery is full)
+- `solar_sentinel.what_if` response service and `solar_sentinel.can_run` event service
 - Adaptive base load from recent nights
 
 No notifications, no appliance switching.
 
-## Installation
+## Installation (HACS)
 
-1. **Settings → Marketplace** → Add from link
-2. Paste: `https://github.com/bracebishop-cell/Solar-Sentinel`
-3. Install and restart
-4. The card registers automatically at `/local/solar-sentinel.js`
+1. **HACS → Custom repositories** → Add `https://github.com/bracebishop-cell/Solar-Sentinel` as **Integration**
+2. Install **Solar Sentinel** and restart Home Assistant
+3. **Settings → Devices & services → Add integration → Solar Sentinel**
+4. The card registers automatically at `/solar_sentinel_static/solar-sentinel.js?v=3.7.0`
 
 Add the card: `type: custom:solar-sentinel`
 
 ## Configuration
 
 Assign sensors in the card Settings tab, then Sync:
-- Household load, PV power, battery SOC, grid import
-- Geyser (optional — forecast continues if unavailable)
-- Forecast.Solar remaining and tomorrow
+- Household load, PV power (or PV1 + PV2 fallback), battery SOC, grid import
+- Geyser (optional — forecast and training continue cleanly if unavailable)
+- Forecast.Solar (or Solcast) remaining today, tomorrow, and current forecast power
 
 Set battery capacity, morning target, and grid threshold.
 
 ## Services
 
-`solar_sentinel.can_run` — check if a load keeps the morning target:
+`solar_sentinel.what_if` — simulate an extra load and get the response directly:
 ```yaml
-service: solar_sentinel.can_run
+action: solar_sentinel.what_if
 data:
   watts: 2000
   minutes: 90
+  start_in: 0
+response_variable: result
 ```
-Result fires on `solar_sentinel_can_run` event.
+
+`solar_sentinel.can_run` — fires the result on the `solar_sentinel_can_run` event.
 
 ## Sensors
 
-- `sensor.solar_sentinel` — predicted low (%)
-- `sensor.surplus_next_hour` — watts
-- `sensor.surplus_until_sunset` — watts
-- `sensor.time_until_grid` — minutes
+- `sensor.solar_sentinel` — predicted overnight low (%)
+- `sensor.pv_surplus_now` — live uncurtailed PV surplus (W)
+- `sensor.spare_solar_next_hour` — spare solar next hour after battery charging (W)
+- `sensor.surplus_next_hour` — morning-target budget, 1 h (W)
+- `sensor.surplus_until_sunset` — morning-target budget, until sunset (W)
+- `sensor.time_until_grid` — minutes until grid threshold

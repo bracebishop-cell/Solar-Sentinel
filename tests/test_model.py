@@ -1,0 +1,201 @@
+"""Unit tests for Solar Sentinel pure-Python model and visuals builders."""
+
+import importlib.util
+import json
+import sys
+import types
+from datetime import datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "solar_sentinel"
+
+
+def _load_pkg():
+    pkg = types.ModuleType("solar_sentinel_testpkg")
+    pkg.__path__ = [str(ROOT)]
+    sys.modules["solar_sentinel_testpkg"] = pkg
+    out = {}
+    for name in ("model", "visuals"):
+        spec = importlib.util.spec_from_file_location(
+            f"solar_sentinel_testpkg.{name}", ROOT / f"{name}.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[f"solar_sentinel_testpkg.{name}"] = mod
+        spec.loader.exec_module(mod)
+        out[name] = mod
+    return out["model"], out["visuals"]
+
+
+M, V = _load_pkg()
+
+IDS = dict(M.DEFAULT_IDS)
+CFG = dict(M.DEFAULTS)
+NOW = datetime(2026, 12, 24, 14, 0, tzinfo=M.ZONE)
+
+
+def make_x(
+    minute=840,
+    soc=90,
+    pv=2500,
+    raw=700,
+    rem=6000,
+    tom=20000,
+    heater=0,
+    used=4500,
+    predawn=False,
+    sunrise=300,
+    sunset=1140,
+    fpow=None,
+):
+    return {
+        "minute": minute,
+        "soc": soc,
+        "pv": pv,
+        "raw": raw,
+        "steady": raw,
+        "rem": rem,
+        "tom": tom,
+        "heater": heater,
+        "used": used,
+        "predawn": predawn,
+        "sunrise": sunrise,
+        "sunset": sunset,
+        "grid": 0,
+        "fpow": fpow,
+    }
+
+
+def test_cold_start():
+    p = M.train({}, IDS, CFG, NOW)
+    assert p["counts"] == [0] * 24
+    assert p["base"] is None
+    assert p["factor"] == 1
+    assert p["shape"] is None
+    assert p["shapeSource"] == "default"
+    assert p["cycle"] == 0  # no heater history -> don't assume 4.5 kWh geyser
+    res = M.calculate(make_x(), CFG, p)
+    assert res["expected"]["ok"] is True
+    assert 0 <= res["expected"]["low"] <= 100
+
+
+def test_predawn():
+    p = M.train({}, IDS, CFG, NOW)
+    x = make_x(minute=180, soc=40, pv=0, rem=18000, tom=20000, predawn=True)
+    res = M.calculate(x, CFG, p)
+    assert res["expected"]["ok"] is True
+    assert res["expected"]["low"] > CFG["goal"]
+    st = M.surplus_table(x, CFG, p)
+    assert all(v == 0 for v in st.values())
+
+
+def test_missing_forecast():
+    p = M.train({}, IDS, CFG, NOW)
+    x = make_x(minute=840, soc=60, pv=1500, rem=0, tom=0, fpow=None)
+    res = M.calculate(x, CFG, p)
+    assert res["expected"]["low"] >= 0
+    st = M.surplus_table(x, CFG, p)
+    assert isinstance(st["1h"], int) and st["1h"] >= 0
+
+
+def test_throttled_pv_surplus_and_gauges():
+    p = M.train({}, IDS, CFG, NOW)
+    x_full = make_x(minute=720, soc=95, pv=3200, rem=12000, fpow=3300)
+    x_curt = make_x(minute=720, soc=95, pv=900, rem=12000, fpow=3300)
+
+    tr_full, tr_curt = {}, {}
+    r_full = M.calculate(x_full, CFG, p, trace=tr_full)
+    r_curt = M.calculate(x_curt, CFG, p, trace=tr_curt)
+
+    st_full = M.surplus_table(x_full, CFG, p, trace=tr_full)
+    st_curt = M.surplus_table(x_curt, CFG, p, trace=tr_curt)
+    # Curtailed PV must NOT collapse the 1h/2h/4h budget to 0
+    assert st_curt["1h"] >= 1000
+    assert abs(st_curt["1h"] - st_full["1h"]) <= 300
+
+    g_curt = V.surplus_gauges(x_curt, CFG, p, st_curt, res=r_curt, traces=tr_curt)
+    assert g_curt["pv_surplus_now"]["w"] == 2600
+    assert g_curt["pv_surplus_now"]["pv_expected_w"] == 3300
+    assert g_curt["pv_surplus_now"]["pv_live_w"] == 900
+    assert g_curt["budget"]["label"] == "Morning-target budget"
+
+
+def test_flat_load_and_no_geyser_training():
+    day0 = datetime(2026, 12, 24, 0, 0, tzinfo=M.ZONE)
+    load_rows = []
+    for d in range(1, 15):
+        for h in range(24):
+            t = (day0 - timedelta(days=d) + timedelta(hours=h)).timestamp()
+            load_rows.append({"start": t, "min": 700, "max": 700, "mean": 700})
+    p = M.train({IDS["load"]: load_rows}, IDS, CFG, NOW)
+    assert all(c == 14 for c in p["counts"])
+    assert p["base"] == 700
+    assert p["nights"] >= 10
+    assert p["cycle"] == 0
+
+
+def test_learned_shape_excludes_throttled_hours():
+    day0 = datetime(2026, 12, 24, 0, 0, tzinfo=M.ZONE)
+    rows = {IDS["pv"]: [], IDS["soc"]: []}
+    for d in range(1, 15):
+        for h in range(24):
+            t = (day0 - timedelta(days=d) + timedelta(hours=h)).timestamp()
+            base_pv = M.DEFAULT_SHAPE[h] * 1.2
+            throttled = h in (11, 12, 13) and d % 3 == 0
+            pv = base_pv * 0.3 if throttled else base_pv
+            rows[IDS["pv"]].append({"start": t, "mean": pv, "min": pv, "max": pv})
+            rows[IDS["soc"]].append(
+                {"start": t, "mean": 80, "min": 70, "max": 89 if throttled else 80}
+            )
+    p = M.train(rows, IDS, CFG, NOW)
+    assert p["shapeSource"] == "learned"
+    assert p["shape"] is not None
+    assert p["shapeCounts"][12] == 10  # 4 of 14 days throttled -> excluded
+    assert abs(p["shape"][12] - round(M.DEFAULT_SHAPE[12] * 1.2)) <= 2
+    sp = V.shape_payload(p)
+    assert sp["source"] == "learned" and len(sp["learned"]) == 24
+
+
+def test_series_size_and_scenario_parity():
+    p = M.train({}, IDS, CFG, NOW)
+    x = make_x(minute=840, soc=90, pv=2500, rem=6000)
+    traces = {}
+    res = M.calculate(x, CFG, p, trace=traces)
+    s15 = V.build_series(x, CFG, p, NOW, res=res, traces=traces, step=15)
+    assert s15 is not None
+    assert len(s15["t"]) == len(s15["soc"]["expected"]) == len(s15["soc"]["cautious"]) == len(s15["soc"]["optimistic"])
+    assert abs(min(s15["soc"]["cautious"]) - res["cautious"]["low"]) < 1.0
+    assert abs(min(s15["soc"]["optimistic"]) - res["optimistic"]["low"]) < 1.0
+    payload_bytes = len(json.dumps(s15, separators=(",", ":")))
+    assert payload_bytes < 4500
+
+
+def test_what_if_and_best_windows():
+    p = M.train({}, IDS, CFG, NOW)
+    x = make_x(minute=840, soc=90, pv=2500, rem=6000)
+    w_now = V.what_if(x, CFG, p, watts=2000, minutes=90, start_in=0)
+    w_late = V.what_if(x, CFG, p, watts=2000, minutes=90, start_in=120)
+    w_low = V.what_if(x, CFG, p, watts=3000, minutes=60, soc=50)
+    assert w_now["ok"] is True
+    assert w_late["ok"] is False and w_late["delta"] < -5
+    assert w_low["ok"] is False
+
+    wins = V.best_windows(x, CFG, p, now=NOW)
+    assert len(wins) >= 1
+    assert wins[0]["avg_surplus_w"] >= 500
+    assert wins[0]["end"] > wins[0]["start"]
+
+
+def test_validate_backwards_compat():
+    legacy = {k: v for k, v in CFG.items() if k not in M.OPTIONAL_SETTINGS}
+    M.validate(IDS, legacy)  # must not raise
+    M.validate(IDS, CFG)
+
+
+def test_predawn_series_timestamps_match_today():
+    pre_now = datetime(2026, 12, 24, 3, 0, tzinfo=M.ZONE)
+    p = M.train({}, IDS, CFG, pre_now)
+    x = make_x(minute=180, soc=40, pv=0, rem=18000, tom=20000, predawn=True)
+    s = V.build_series(x, CFG, p, pre_now, step=15)
+    assert s is not None
+    assert s["t"][0] == int(pre_now.timestamp())
+    assert s["marks"]["sunrise"] == int(datetime(2026, 12, 24, 5, 0, tzinfo=M.ZONE).timestamp())

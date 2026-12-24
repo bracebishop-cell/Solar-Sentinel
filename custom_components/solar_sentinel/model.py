@@ -35,7 +35,10 @@ DEFAULTS = {
     "chargePct": 95,
     "dischargePct": 97.83,
     "adaptive": True,
+    "pvPeak": 12000,
+    "inverterLimit": 12000,
 }
+OPTIONAL_SETTINGS = {"pvPeak", "inverterLimit"}
 HOME = [
     918,
     834,
@@ -62,7 +65,7 @@ HOME = [
     1008,
     991,
 ]
-SHAPE = [
+SHAPE = DEFAULT_SHAPE = [
     0,
     0,
     0,
@@ -95,11 +98,13 @@ def valid(x):
 
 
 def validate(ids, c):
+    required = set(DEFAULTS) - OPTIONAL_SETTINGS
     if (
         not isinstance(ids, dict)
         or not isinstance(c, dict)
         or set(ids) != set(DEFAULT_IDS)
-        or set(c) != set(DEFAULTS)
+        or not required.issubset(c)
+        or not set(c).issubset(DEFAULTS)
     ):
         raise ValueError("Unexpected settings")
     for k, v in ids.items():
@@ -124,7 +129,11 @@ def validate(ids, c):
         "margin": (0, 30),
         "chargePct": (1, 100),
         "dischargePct": (1, 100),
+        "pvPeak": (500, 30000),
+        "inverterLimit": (500, 30000),
     }.items():
+        if k in OPTIONAL_SETTINGS and k not in c:
+            continue
         if not valid(c[k]) or not lo <= c[k] <= hi:
             raise ValueError("Invalid " + k)
     if not c["gridLevel"] < c["goal"] < c["ceiling"] or type(c["adaptive"]) != bool:
@@ -163,7 +172,7 @@ def train(rows, ids, c, now):
         return (
             all(valid(x) for x in (a, b, m))
             and 0 <= a <= m <= b
-            and b > a
+            and b >= a
             and 0 < m <= 10000
         )
 
@@ -173,11 +182,17 @@ def train(rows, ids, c, now):
         .timestamp()
     )
     hours = [[] for _ in range(24)]
+    pv_hours = [[] for _ in range(24)]
     cycles = []
     starts = []
     powers = []
     ratios = []
     solar_hours = 0
+    pv_cap = c.get("pvPeak", 12000)
+    has_heater_stats = any(
+        valid(r.get("mean")) and 0 <= r["mean"] <= 15000
+        for r in tables["heater"].values()
+    )
     for d in range(14, 0, -1):
         heat = []
         actual = expected = 0
@@ -189,17 +204,22 @@ def train(rows, ids, c, now):
                 heat.append((h, g))
                 if good(t) and avg("load", t) >= g:
                     hours[h].append(avg("load", t) - g)
+            elif not has_heater_stats and good(t):
+                hours[h].append(avg("load", t))
             a, f, peak = (
                 avg("pv", t),
                 avg("forecastPower", t),
                 tables["soc"].get(t, {}).get("max"),
             )
+            not_throttled = not (valid(peak) and peak >= c["ceiling"] - 2)
+            if valid(a) and 0 <= a <= pv_cap and not_throttled:
+                pv_hours[h].append(a)
             if (
                 good(t)
                 and all(valid(x) for x in (a, f, peak))
                 and 0 <= peak < c["ceiling"] - 2
-                and 0 <= a <= 12000
-                and 350 <= f <= 15000
+                and 0 <= a <= pv_cap
+                and 350 <= f <= max(15000, pv_cap)
             ):
                 actual += a
                 expected += f
@@ -229,7 +249,11 @@ def train(rows, ids, c, now):
         a = sorted(
             avg("load", t)
             for t in ts
-            if good(t) and valid(avg("heater", t)) and 0 <= avg("heater", t) <= 20
+            if good(t)
+            and (
+                not has_heater_stats
+                or (valid(avg("heater", t)) and 0 <= avg("heater", t) <= 20)
+            )
         )
         nights.append(sum(a[:2]) / 2 if len(a) >= 10 else None)
     vals = [x for x in nights if x is not None]
@@ -243,10 +267,24 @@ def train(rows, ids, c, now):
         if len(ratios) >= 5
         else 0.25
     )
+    raw_shape = [round(median(v)) if len(v) >= 3 else None for v in pv_hours]
+    shape_counts = [len(v) for v in pv_hours]
+    learned_peak = max([v for v in raw_shape if v] or [0])
+    default_peak = max(DEFAULT_SHAPE) or 1
+    if learned_peak >= 100:
+        learned_shape = [
+            v if v is not None else round(DEFAULT_SHAPE[h] * learned_peak / default_peak)
+            for h, v in enumerate(raw_shape)
+        ]
+        shape_source = "learned" if sum(1 for v in raw_shape if v is not None) >= 8 else "default"
+    else:
+        learned_shape = None
+        shape_source = "default"
+    default_cycle = 4500 if has_heater_stats else 0
     return {
         "home": home,
         "counts": [len(v) for v in hours],
-        "cycle": round(median(cycles)) if len(cycles) >= 3 else 4500,
+        "cycle": round(median(cycles)) if len(cycles) >= 3 else default_cycle,
         "heatAt": round(median(starts)) if len(starts) >= 3 else 780,
         "heaterW": round(median(powers)) if len(powers) >= 3 else 3000,
         "heatDays": len(cycles),
@@ -259,6 +297,9 @@ def train(rows, ids, c, now):
         "nights": len(vals),
         "nightEnd": end * 1000,
         "series": [round(x) if x is not None else None for x in nights],
+        "shape": learned_shape,
+        "shapeCounts": shape_counts,
+        "shapeSource": shape_source,
         "trained": int(now.timestamp()),
     }
 
@@ -275,8 +316,9 @@ def filtered(samples, minute, raw):
     return recent + [(minute, raw)], steady
 
 
-def calculate(x, c, p, extra=0, extra_min=0):
+def calculate(x, c, p, extra=0, extra_min=0, trace=None, extra_at=0, soc0=None, shape=None):
     start = x["minute"] + (1440 if x["predawn"] else 0)
+    SHAPE = shape or p.get("shape") or DEFAULT_SHAPE
     sunset = x["sunset"]
     rise = x["sunrise"]
     day = start < 1440
@@ -335,18 +377,19 @@ def calculate(x, c, p, extra=0, extra_min=0):
         else 0
     )
     tomorrow = (x["tom"] if day else x["rem"]) * p["factor"] / total
+    pv_cap = c.get("pvPeak", 12000)
     sun = [
         0
         if not light
         else x["pv"]
         if i < 15
-        else min(10000, w * (scale if t < 1440 else tomorrow) * c["weather"] / 100)
+        else min(pv_cap, w * (scale if t < 1440 else tomorrow) * c["weather"] / 100)
         for i, (t, light, w, *_) in enumerate(slots)
     ]
     length = len(slots)
 
     def run(n, scenario=0, cap=1e9):
-        b = x["soc"]
+        b = x["soc"] if soc0 is None else soc0
         low = b if start >= sunset else math.inf
         grid = 0 if b <= c["gridLevel"] else None
         one = b
@@ -354,12 +397,12 @@ def calculate(x, c, p, extra=0, extra_min=0):
         at_sunrise = b
         for i, (t, light, w, heat, ongoing, usual, reserve) in enumerate(slots):
             demand = ongoing if i < n else min(usual, cap)
-            if extra and i < extra_min:
+            if extra and extra_at <= i < extra_at + extra_min:
                 demand += extra
             power = sun[i]
             if scenario and i >= 15:
                 demand = max(base, demand - scenario * p["spread"])
-                power = min(10000, power * (1 + scenario * p["solarSpread"]))
+                power = min(pv_cap, power * (1 + scenario * p["solarSpread"]))
             net = power - demand - heat - reserve
             change = (
                 net
@@ -368,6 +411,20 @@ def calculate(x, c, p, extra=0, extra_min=0):
             )
             before = b
             b += min(max(0, c["ceiling"] - b), change) if change > 0 else change
+            if trace is not None and n == length and cap == 1e9:
+                if isinstance(trace, dict):
+                    if scenario == 0:
+                        absorbed = max(0, b - before) * 600 * c["capacity"] * 100 / c["chargePct"]
+                        trace.setdefault("expected", []).append(
+                            (t, b, power, demand, heat, max(0, net - absorbed) if net > 0 else 0)
+                        )
+                    elif scenario == -1:
+                        trace.setdefault("cautious", []).append(b)
+                    elif scenario == 1:
+                        trace.setdefault("optimistic", []).append(b)
+                elif scenario == 0:
+                    absorbed = max(0, b - before) * 600 * c["capacity"] * 100 / c["chargePct"]
+                    trace.append((t, b, power, demand, heat, max(0, net - absorbed) if net > 0 else 0))
             if i < 60:
                 spare = min(
                     spare,
@@ -545,13 +602,28 @@ def expected_solar(x, p):
     return x.get("forecast") or x.get("pv") or 0
 
 
-def surplus_table(x, c, p):
-    """Watts available for different horizons. Capped by remaining solar."""
+def surplus_table(x, c, p, trace=None):
+    """Morning-target discretionary budget (W) per horizon, capped by forecast solar."""
     minute = x.get("minute", 0) % 1440
     sunset = x.get("sunset", 1080)
-    mins_to_sunset = max(0, sunset - minute)
-    pv = x.get("pv", 0)
-    
+    mins_to_sunset = max(0, int(sunset - minute))
+    if x.get("predawn"):
+        mins_to_sunset = 0
+    pv = x.get("pv", 0) or 0
+    fpow = x.get("fpow")
+    factor = p.get("factor", 1)
+    weather = c.get("weather", 100) / 100
+
+    # Get expected PV curve from trace (or run once) so MPPT curtailment doesn't zero out surplus
+    exp_trace = trace.get("expected") if isinstance(trace, dict) else trace
+    if not exp_trace:
+        exp_trace = []
+        calculate(x, c, p, trace=exp_trace)
+    pv_curve = [row[2] for row in exp_trace]
+    live_est = max(pv, (fpow * factor * weather) if valid(fpow) else 0)
+    if len(pv_curve) > 15:
+        live_est = max(live_est, pv_curve[15])
+
     horizons = [
         ("30m", 30),
         ("1h", 60),
@@ -560,22 +632,20 @@ def surplus_table(x, c, p):
         ("sunset", mins_to_sunset),
     ]
     out = {}
-    inverter_cap = min(6000, c.get("inverter_limit", 5000))
-    
+    inverter_cap = int(c.get("inverterLimit", c.get("inverter_limit", 12000)))
+
     for name, mins in horizons:
-        if mins <= 0:
+        if mins <= 0 or mins_to_sunset <= 0:
             out[name] = 0
             continue
-        # Solar available for this window: current PV tapered to sunset
         solar_mins = min(mins, mins_to_sunset)
-        # Estimate available solar energy (Wh) then convert to average watts
-        # Taper: assume linear drop to 0 at sunset
-        if mins_to_sunset > 0 and solar_mins > 0:
-            avg_solar = pv * (solar_mins / mins_to_sunset) * 0.5  # rough taper
-            solar_cap = int(avg_solar)
+        seg = pv_curve[:solar_mins]
+        if seg:
+            # First 15 min of pv_curve uses live PV; substitute uncurtailed estimate there
+            eff = [max(v, live_est) if idx < 15 else v for idx, v in enumerate(seg)]
+            solar_cap = int(sum(eff) / len(eff))
         else:
-            solar_cap = 0
-        # Also check battery headroom via the forecast
+            solar_cap = int(expected_solar(x, p))
         cap = min(inverter_cap, max(solar_cap, 0))
         if cap < 50:
             out[name] = 0
@@ -583,15 +653,12 @@ def surplus_table(x, c, p):
         lo, hi, best = 0, cap, 0
         while hi - lo > 50:
             mid = (lo + hi) // 2
-            try:
-                pred = calculate(x, c, p, extra=mid, extra_min=mins)
-                if pred["expected"]["ok"]:
-                    best = mid
-                    lo = mid
-                else:
-                    hi = mid
-            except Exception:
-                break
+            pred = calculate(x, c, p, extra=mid, extra_min=mins)
+            if pred["expected"]["ok"]:
+                best = mid
+                lo = mid
+            else:
+                hi = mid
         out[name] = int(best // 50) * 50
     return out
 
@@ -612,7 +679,7 @@ def solar_waste_est(x, p, c):
     """Rough curtailment estimate."""
     if x.get("soc", 0) < c.get("ceiling", 90) - 5:
         return {"waste_w": 0, "note": "Battery not full"}
-    potential = x.get("forecast", x.get("pv", 0)) * p.get("factor", 1)
+    potential = (x.get("fpow") if valid(x.get("fpow")) else x.get("forecast", x.get("pv", 0))) * p.get("factor", 1)
     waste = max(0, potential - x.get("pv", 0))
     return {"waste_w": int(waste), "potential": int(potential), "actual": int(x.get("pv", 0))}
 
@@ -689,7 +756,7 @@ def night_load_avg(p):
 def solar_vs_forecast(x, p):
     """Compare actual solar to expected."""
     actual = x.get("pv", 0)
-    expected = x.get("forecast", actual) * p.get("factor", 1)
+    expected = (x.get("fpow") if valid(x.get("fpow")) else x.get("forecast", actual)) * p.get("factor", 1)
     diff = actual - expected
     return {
         "actual_w": int(actual),

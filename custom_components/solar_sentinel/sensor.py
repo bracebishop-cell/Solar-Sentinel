@@ -6,40 +6,45 @@ from datetime import UTC, datetime, timedelta
 
 from homeassistant.components.recorder import get_instance, history
 from homeassistant.components.recorder.statistics import statistics_during_period
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import DOMAIN, KEY
+from . import DOMAIN, KEY, VERSION
 from .model import (
-    learn_shape,
-    can_run,
-    time_to_full,
-    best_load_windows,
-    daily_summary,
-    night_load_avg,
-    solar_vs_forecast,
-    recommended_actions,
-    surplus_table,
-    load_banner,
-    solar_waste_est,
-    tomorrow_outlook,
-    offgrid_score,
-    battery_health_est,
-    detect_load,
-    solar_waste,
-    battery_health,
     DEFAULT_IDS,
     DEFAULTS,
     ZONE,
     calculate,
+    can_run,
     filtered,
+    load_banner,
+    night_load_avg,
+    recommended_actions,
     scores,
+    solar_vs_forecast,
+    solar_waste_est,
+    surplus_table,
+    time_to_full,
+    tomorrow_outlook,
     track,
     train,
     valid,
     validate,
+)
+from .visuals import (
+    best_windows,
+    build_series,
+    shape_payload,
+    surplus_gauges,
+    what_if,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,7 +87,11 @@ def value(s, unit):
 def midnight_energy(hass, eid, now):
     day = now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
     rows = history.get_significant_states(
-        hass, day, day + timedelta(minutes=1), [eid], include_start_time_state=True
+        hass,
+        day,
+        day + timedelta(minutes=1),
+        [eid],
+        include_start_time_state=True,
     )
     arr = rows.get(eid, [])
     return value(arr[0], "Wh") if arr else None
@@ -166,10 +175,15 @@ def inputs(hass, ids, now, baseline):
     def clock(d):
         return d.hour * 60 + d.minute + d.second / 60
 
+    fpow = num("forecastPower")
+    if not (valid(fpow) and 0 <= fpow < 50000 and fresh("forecastPower", 120)):
+        fpow = None
+
     return {
         "raw": load - min(load, heater) if heater > 300 else load,
         "soc": soc,
         "pv": pv,
+        "fpow": fpow,
         "grid": grid,
         "heater": heater,
         "used": used,
@@ -182,15 +196,32 @@ def inputs(hass, ids, now, baseline):
     }
 
 
+def _device_info(entry_id):
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry_id)},
+        name="Solar Sentinel",
+        manufacturer="Solar Sentinel",
+        model="Local Battery Forecast Engine",
+        sw_version=VERSION,
+    )
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     store = Store(hass, 1, KEY)
     data = await store.async_load() or {}
-    forecast = Forecast(store, data)
+    dev = _device_info(entry.entry_id)
+    forecast = Forecast(store, data, dev)
     async_add_entities([
         forecast,
-        SurplusSensor(forecast, "next_hour", "Surplus Next Hour", "W"),
-        SurplusSensor(forecast, "sunset", "Surplus Until Sunset", "W"),
-        GridTimeSensor(forecast),
+        SurplusSensor(forecast, "next_hour", "Surplus Next Hour", "W", dev),
+        SurplusSensor(forecast, "sunset", "Surplus Until Sunset", "W", dev),
+        GaugeSensor(
+            forecast, "pv_surplus_now", "PV Surplus Now", "solar_sentinel_pv_surplus_now", dev
+        ),
+        GaugeSensor(
+            forecast, "spare_1h", "Spare Solar Next Hour", "solar_sentinel_spare_next_hour", dev
+        ),
+        GridTimeSensor(forecast, dev),
     ])
 
 
@@ -199,19 +230,23 @@ class Forecast(SensorEntity):
     _attr_unique_id = "solar_sentinel_predicted_low"
     _attr_should_poll = False
     _attr_native_unit_of_measurement = "%"
+    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:chart-line"
     _unrecorded_attributes = frozenset({"engine"})
 
-    def __init__(self, store, data):
+    def __init__(self, store, data, device_info):
         self.store = store
         self.data = data
+        self._attr_device_info = device_info
         self.ids = data.get("ids", DEFAULT_IDS)
-        self.settings = data.get("settings", DEFAULTS)
+        self.settings = {**DEFAULTS, **data.get("settings", {})}
         self.lock = asyncio.Lock()
         self.samples = []
         self.closed = False
         self.next_train = self.next_meter = 0
         self.midnight = None
+        self.baseline = None
+        self._last_inputs = None
         self._attr_native_value = None
         self._attr_extra_state_attributes = {}
 
@@ -219,6 +254,12 @@ class Forecast(SensorEntity):
         await super().async_added_to_hass()
         self.hass.services.async_register(DOMAIN, "configure", self.configure)
         self.hass.services.async_register(DOMAIN, "can_run", self.can_run_service)
+        self.hass.services.async_register(
+            DOMAIN,
+            "what_if",
+            self.what_if_service,
+            supports_response=SupportsResponse.ONLY,
+        )
         self.async_on_remove(
             async_track_time_interval(self.hass, self.tick, timedelta(minutes=1))
         )
@@ -226,7 +267,9 @@ class Forecast(SensorEntity):
 
     async def async_will_remove_from_hass(self):
         self.closed = True
-        self.hass.services.async_remove(DOMAIN, "configure")
+        for svc in ("configure", "can_run", "what_if"):
+            if self.hass.services.has_service(DOMAIN, svc):
+                self.hass.services.async_remove(DOMAIN, svc)
         async with self.lock:
             await self.store.async_save(self.data)
         await super().async_will_remove_from_hass()
@@ -242,6 +285,7 @@ class Forecast(SensorEntity):
             validate(ids, settings)
         except ValueError as e:
             raise HomeAssistantError(str(e)) from e
+        merged = {**DEFAULTS, **settings}
         async with self.lock:
             if self.closed:
                 raise HomeAssistantError("Engine stopped")
@@ -251,11 +295,11 @@ class Forecast(SensorEntity):
                 self.samples = []
                 self.next_meter = 0
                 self.midnight = None
-            elif self.settings != settings:
+            elif self.settings != merged:
                 self.data.pop("pending", None)
                 self.data.pop("next", None)
             self.ids = dict(ids)
-            self.settings = dict(settings)
+            self.settings = merged
             self.data.update(ids=self.ids, settings=self.settings)
             self.next_train = 0
             await self.store.async_save(self.data)
@@ -273,12 +317,11 @@ class Forecast(SensorEntity):
                 _LOGGER.exception("Forecast update failed")
                 self.publish("Update failed", None, None)
 
-
     async def can_run_service(self, call):
         """Check if a load can run without missing the morning target."""
         watts = call.data.get("watts", 0)
         minutes = call.data.get("minutes", 60)
-        x = getattr(self, "_last_inputs", None)
+        x = self._last_inputs
         if not x:
             return
         result = await self.hass.async_add_executor_job(
@@ -286,30 +329,50 @@ class Forecast(SensorEntity):
         )
         self.hass.bus.async_fire("solar_sentinel_can_run", result)
 
+    async def what_if_service(self, call):
+        """Simulate an extra load and return the result directly."""
+        x = self._last_inputs
+        if not x:
+            raise HomeAssistantError("Solar Sentinel forecast is not running yet")
+        now = datetime.now(ZONE)
+        return await self.hass.async_add_executor_job(
+            what_if,
+            x,
+            self.settings,
+            self.data.get("profile", {}),
+            call.data.get("watts", 0),
+            call.data.get("minutes", 60),
+            call.data.get("start_in", 0),
+            call.data.get("soc"),
+            bool(call.data.get("include_series", False)),
+            now,
+        )
+
     def publish(self, status, forecast, x):
         if self.closed:
             return
+        profile = self.data.get("profile") or {}
         engine = {
             "version": 2,
+            "v": 4,
             "status": status,
             "ts": int(datetime.now(UTC).timestamp()),
             "settings": self.settings,
             "ids": self.ids,
-            "profile": self.data.get("profile"),
+            "profile": profile,
             "training": self.data.get("training", "Waiting"),
             "scores": scores(self.data),
             "result": forecast,
-            "surplus": self.data.get("surplus"),
-            "load_detect": self.data.get("load_detect"),
-            "waste": self.data.get("waste"),
+            "gauges": self.data.get("gauges"),
+            "shape": shape_payload(profile) if profile else None,
+            "windows": self.data.get("windows"),
+            "series": self.data.get("series_compact"),
+            "series_available": self.data.get("series_compact") is not None,
             "surplus_table": self.data.get("surplus_table"),
             "load_banner": self.data.get("load_banner"),
+            "waste": self.data.get("waste"),
             "tomorrow": self.data.get("tomorrow"),
-            "offgrid": self.data.get("offgrid"),
-            "health": self.data.get("health"),
             "time_to_full": self.data.get("time_to_full"),
-            "best_windows": self.data.get("best_windows"),
-            "daily": self.data.get("daily"),
             "night_load": self.data.get("night_load"),
             "solar_compare": self.data.get("solar_compare"),
             "actions": self.data.get("actions"),
@@ -357,13 +420,6 @@ class Forecast(SensorEntity):
                 self.data["training"] = "Recorder statistics unavailable"
                 self.next_train = ts + 900
                 _LOGGER.warning("Cannot load hourly statistics", exc_info=True)
-            # Learn solar shape from history
-            try:
-                shape = learn_shape(self.data.get("profile", {}).get("rows", []), self.ids)
-                if shape:
-                    self.data.setdefault("profile", {})["shape"] = shape
-            except Exception:
-                _LOGGER.debug("Shape learning failed", exc_info=True)
             if ts - self.data.get("profile", {}).get("trained", 0) > 172800:
                 self.data["profile"] = train({}, self.ids, self.settings, now)
         if self.midnight != now.date() or ts >= self.next_meter:
@@ -381,57 +437,83 @@ class Forecast(SensorEntity):
             x = inputs(self.hass, self.ids, now, self.baseline)
         except ValueError as e:
             self.samples = []
+            self._last_inputs = None
+            self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
+                "v": 4, "ts": None, "series": None
+            }
             self.data.pop("pending", None)
             self.data.pop("next", None)
             self.store.async_delay_save(lambda: self.data, 15)
             self.publish("Check " + str(e), None, None)
             return
         self.samples, x["steady"] = filtered(self.samples, minute, x["raw"])
-        forecast = await self.hass.async_add_executor_job(
-            calculate, x, self.settings, self.data["profile"]
+        self._last_inputs = x
+
+        profile = self.data["profile"]
+
+        def _compute_all():
+            traces = {}
+            fc = calculate(x, self.settings, profile, trace=traces)
+            budget = surplus_table(x, self.settings, profile, trace=traces)
+            gauges = surplus_gauges(x, self.settings, profile, budget, res=fc, traces=traces)
+            windows = best_windows(x, self.settings, profile, now=now, traces=traces)
+            s15 = build_series(x, self.settings, profile, now, res=fc, traces=traces, step=15)
+            s10 = build_series(x, self.settings, profile, now, res=fc, traces=traces, step=10)
+            return fc, budget, gauges, windows, s15, s10
+
+        forecast, budget, gauges, windows, s15, s10 = (
+            await self.hass.async_add_executor_job(_compute_all)
         )
         track(self.data, minute, x["soc"], x["grid"], forecast["expected"])
-        # New v3 features
+
+        self.data["surplus_table"] = budget
+        self.data["gauges"] = gauges
+        self.data["windows"] = windows
+        self.data["series_compact"] = s15
+        self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
+            "v": 4,
+            "ts": int(datetime.now(UTC).timestamp()),
+            "series": s10,
+        }
+
         try:
-            self.data["load_detect"] = detect_load(x, self.data["profile"])
-            self.data["waste"] = solar_waste(x, self.data["profile"], self.settings)
-            self.data["health"] = battery_health(self.data, self.settings.get("capacity", 20.48))
-        except Exception:
-            _LOGGER.warning("Advanced features failed", exc_info=True)
-        # Only accuracy snapshots, settings, and the learned profile are persisted.
-        # A missed pending minute on restart invalidates that comparison.
-        self.store.async_delay_save(lambda: self.data, 15)
-        try:
-            self.data["surplus_table"] = await self.hass.async_add_executor_job(
-                surplus_table, x, self.settings, self.data.get("profile", {})
-            )
-            self.data["load_banner"] = load_banner(x, self.data.get("profile", {}))
-            self.data["waste"] = solar_waste_est(x, self.data.get("profile", {}), self.settings)
-            self.data["tomorrow"] = tomorrow_outlook(x, self.data.get("profile", {}), self.settings)
-            self.data["offgrid"] = offgrid_score(self.data)
+            self.data["load_banner"] = load_banner(x, profile)
+            self.data["waste"] = solar_waste_est(x, profile, self.settings)
+            self.data["tomorrow"] = tomorrow_outlook(x, profile, self.settings)
             self.data["time_to_full"] = time_to_full(x, self.settings)
-            self.data["best_windows"] = best_load_windows(x, self.data.get("profile", {}))
-            self.data["daily"] = daily_summary(x, self.data.get("profile", {}))
-            self.data["night_load"] = night_load_avg(self.data.get("profile", {}))
-            self.data["solar_compare"] = solar_vs_forecast(x, self.data.get("profile", {}))
-            self.data["actions"] = recommended_actions(x, self.settings, self.data.get("profile", {}))
-            self.data["health"] = battery_health_est(self.settings)
+            self.data["night_load"] = night_load_avg(profile)
+            self.data["solar_compare"] = solar_vs_forecast(x, profile)
+            self.data["actions"] = recommended_actions(x, self.settings, profile)
         except Exception:
-            _LOGGER.warning("New features failed", exc_info=True)
+            _LOGGER.warning("Secondary analytics failed", exc_info=True)
+
+        # Persist only durable state (not transient series/gauges)
+        def _persist():
+            return {
+                k: self.data[k]
+                for k in ("ids", "settings", "profile", "training", "scores", "pending", "next")
+                if k in self.data
+            }
+
+        self.store.async_delay_save(_persist, 15)
         self.publish("Running", forecast, x)
 
 
 class SurplusSensor(SensorEntity):
-    """Expose a surplus horizon as its own sensor."""
-    _attr_should_poll = False
+    """Expose a morning-target budget horizon as its own sensor."""
 
-    def __init__(self, parent, key, name, unit):
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, parent, key, name, unit, device_info):
         self._parent = parent
         self._key = key
         self._attr_name = name
         self._attr_unique_id = f"solar_sentinel_surplus_{key}"
         self._attr_native_unit_of_measurement = unit
         self._attr_icon = "mdi:solar-power"
+        self._attr_device_info = device_info
         self._attr_native_value = None
 
     async def async_added_to_hass(self):
@@ -459,16 +541,21 @@ class SurplusSensor(SensorEntity):
             self.async_write_ha_state()
 
 
-class GridTimeSensor(SensorEntity):
-    """Minutes until grid is expected."""
-    _attr_should_poll = False
-    _attr_name = "Time Until Grid"
-    _attr_unique_id = "solar_sentinel_time_until_grid"
-    _attr_native_unit_of_measurement = "min"
-    _attr_icon = "mdi:timer-outline"
+class GaugeSensor(SensorEntity):
+    """Expose a gauge power metric (PV Surplus Now, Spare Solar Next Hour)."""
 
-    def __init__(self, parent):
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "W"
+    _attr_icon = "mdi:solar-power-variant"
+
+    def __init__(self, parent, gauge_key, name, unique_id, device_info):
         self._parent = parent
+        self._gauge_key = gauge_key
+        self._attr_name = name
+        self._attr_unique_id = unique_id
+        self._attr_device_info = device_info
         self._attr_native_value = None
 
     async def async_added_to_hass(self):
@@ -476,8 +563,51 @@ class GridTimeSensor(SensorEntity):
         self.async_on_remove(
             async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
         )
+        self._update()
 
     async def _tick(self, _):
+        self._update()
+
+    def _update(self):
+        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        if engine.get("status") != "Running":
+            if self._attr_native_value is not None:
+                self._attr_native_value = None
+                self.async_write_ha_state()
+            return
+        gauges = engine.get("gauges") or {}
+        val = (gauges.get(self._gauge_key) or {}).get("w")
+        if val != self._attr_native_value:
+            self._attr_native_value = val
+            self.async_write_ha_state()
+
+
+class GridTimeSensor(SensorEntity):
+    """Minutes until grid threshold is expected."""
+
+    _attr_should_poll = False
+    _attr_name = "Time Until Grid"
+    _attr_unique_id = "solar_sentinel_time_until_grid"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = "min"
+    _attr_icon = "mdi:timer-outline"
+
+    def __init__(self, parent, device_info):
+        self._parent = parent
+        self._attr_device_info = device_info
+        self._attr_native_value = None
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
+        )
+        self._update()
+
+    async def _tick(self, _):
+        self._update()
+
+    def _update(self):
         engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
         result = engine.get("result") or {}
         expected = result.get("expected") or {}

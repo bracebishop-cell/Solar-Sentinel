@@ -1,14 +1,12 @@
-SOLAR SENTINEL 3.0.0
-All features • Marketplace ready • South Africa
-
-This package is ready for the Home Assistant Marketplace (Add from link).
+SOLAR SENTINEL 3.7.0
+Local battery forecasting • HACS ready • South Africa
 
 QUICK START
 
-1. Create a public GitHub repository (or use an existing one).
-2. Upload the contents of this folder to the root of the repository.
-3. In Home Assistant: Settings → Marketplace → Add from link → paste the GitHub URL.
-4. Install and complete the config flow.
-5. Add a dashboard card: type: custom:solar-sentinel
+1. In HACS: Custom repositories -> add https://github.com/bracebishop-cell/Solar-Sentinel (Category: Integration).
+2. Install Solar Sentinel and restart Home Assistant.
+3. Settings -> Devices & services -> Add integration -> Solar Sentinel.
+4. Hard-refresh your browser and add a dashboard card: type: custom:solar-sentinel
 
-The integration stays fully local. No external API keys required beyond Forecast.Solar if you already use it.
+The card is served automatically from /solar_sentinel_static/solar-sentinel.js.
+The integration stays fully local. No external API keys required beyond Forecast.Solar or Solcast if you already use one.
