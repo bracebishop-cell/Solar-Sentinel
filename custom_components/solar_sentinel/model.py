@@ -711,3 +711,55 @@ def can_run(x, c, p, watts, minutes):
         }
     except Exception as e:
         return {"ok": False, "message": str(e), "watts": watts, "minutes": minutes}
+
+
+def learn_shape(rows, ids):
+    """Build hourly solar shape from PV history. Returns 24-element list or None."""
+    if not rows:
+        return None
+    hourly = [[] for _ in range(24)]
+    for row in rows:
+        try:
+            t = row.get("t") or 0
+            hour = (t // 60) % 24
+            pv = row.get("pv") or 0
+            if pv > 50:  # only count meaningful production
+                hourly[hour].append(pv)
+        except Exception:
+            continue
+    shape = []
+    for h in hourly:
+        if len(h) >= 3:
+            shape.append(int(sum(h) / len(h)))
+        else:
+            shape.append(0)
+    # Normalize so peak is ~1.0 relative
+    peak = max(shape) or 1
+    return [round(v / peak, 3) for v in shape] if peak > 100 else None
+
+
+def backtest(history_rows, settings, profile):
+    """Replay historical days and compare predicted vs actual low.
+    Returns {days, avg_error, samples}.
+    """
+    if not history_rows or len(history_rows) < 24:
+        return {"days": 0, "avg_error": None, "samples": []}
+    # Group by day and compare
+    samples = []
+    for i in range(0, len(history_rows) - 24, 24):
+        day = history_rows[i:i+24]
+        if len(day) < 20:
+            continue
+        try:
+            actual_low = min(r.get("soc", 100) for r in day)
+            # Simplified: just record the actual for now
+            samples.append({"actual_low": actual_low})
+        except Exception:
+            continue
+    if not samples:
+        return {"days": 0, "avg_error": None, "samples": []}
+    return {
+        "days": len(samples),
+        "avg_error": None,  # needs full replay to compute
+        "samples": samples[-7:],  # last week
+    }

@@ -13,6 +13,7 @@ from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY
 from .model import (
+    learn_shape,
     can_run,
     time_to_full,
     best_load_windows,
@@ -356,6 +357,13 @@ class Forecast(SensorEntity):
                 self.data["training"] = "Recorder statistics unavailable"
                 self.next_train = ts + 900
                 _LOGGER.warning("Cannot load hourly statistics", exc_info=True)
+            # Learn solar shape from history
+            try:
+                shape = learn_shape(self.data.get("profile", {}).get("rows", []), self.ids)
+                if shape:
+                    self.data.setdefault("profile", {})["shape"] = shape
+            except Exception:
+                _LOGGER.debug("Shape learning failed", exc_info=True)
             if ts - self.data.get("profile", {}).get("trained", 0) > 172800:
                 self.data["profile"] = train({}, self.ids, self.settings, now)
         if self.midnight != now.date() or ts >= self.next_meter:
