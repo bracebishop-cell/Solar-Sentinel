@@ -37,3 +37,17 @@ Assign your household load, PV, battery SOC, grid import, geyser, and Forecast.S
 Set battery capacity, morning target, and charge ceiling.
 
 South Africa / SAST defaults are included.
+
+## Dashboard card resource
+
+After installing the integration, add the Lovelace resource:
+
+1. Settings → Dashboards → ⋮ → Resources → Add resource
+2. URL: `/local/community/Solar-Sentinel/custom_components/solar_sentinel/www/solar-sentinel.js`
+   (Marketplace path)  
+   or  
+   `/homeassistant/custom_components/solar_sentinel/www/solar-sentinel.js` if you serve it manually
+3. Type: JavaScript Module
+4. Hard-refresh the browser
+
+Then use `type: custom:solar-sentinel` in a card.
