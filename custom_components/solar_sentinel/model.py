@@ -497,10 +497,12 @@ def surplus_budget(x, c, p):
         # Binary search for max extra watts that still keeps morning target
         lo, hi = 0, 8000
         best = 0
+        exp_pv = expected_solar(x, p)
         while hi - lo > 50:
             mid = (lo + hi) // 2
             # Simulate with extra load for the horizon
             test = dict(x)
+            test["pv"] = exp_pv  # Use forecast solar, not curtailed live reading
             test["raw"] = x["raw"] + mid
             test["steady"] = x["steady"] + mid
             pred = calculate(test, c, p)
@@ -561,6 +563,21 @@ def battery_health(history, capacity=20.48):
     }
 
 
+
+def expected_solar(x, p):
+    """Expected solar power (W) for surplus calc, ignoring MPPT curtailment."""
+    # Prefer remaining daily forecast spread over remaining daylight
+    rem = x.get("rem") or 0  # Wh remaining today
+    minute = x.get("minute", 0)
+    sunset = x.get("sunset", 1080)
+    remaining_min = max(1, sunset - (minute % 1440))
+    if rem > 0 and remaining_min > 0:
+        # Average expected watts over remaining daylight
+        return max(0, int(rem * 60 / remaining_min))
+    # Fallback: use forecastPower or a profile-based estimate
+    return x.get("forecast") or x.get("pv") or 0
+
+
 def surplus_table(x, c, p):
     """Watts available for different horizons."""
     horizons = [("30m", 30), ("1h", 60), ("2h", 120), ("4h", 240), ("sunset", max(0, int(x.get("sunset", 0) - x.get("minute", 0))))]
@@ -570,9 +587,11 @@ def surplus_table(x, c, p):
             out[name] = 0
             continue
         lo, hi, best = 0, 6000, 0
+        exp_pv = expected_solar(x, p)
         while hi - lo > 100:
             mid = (lo + hi) // 2
             test = dict(x)
+            test["pv"] = exp_pv  # Use forecast solar, not curtailed live reading
             test["raw"] = x.get("raw", 0) + mid
             test["steady"] = x.get("steady", 0) + mid
             try:
