@@ -546,22 +546,42 @@ def expected_solar(x, p):
 
 
 def surplus_table(x, c, p):
-    """Watts available for different horizons. Extra load applies only within the window."""
+    """Watts available for different horizons. Capped by remaining solar."""
+    minute = x.get("minute", 0) % 1440
+    sunset = x.get("sunset", 1080)
+    mins_to_sunset = max(0, sunset - minute)
+    pv = x.get("pv", 0)
+    
     horizons = [
         ("30m", 30),
         ("1h", 60),
         ("2h", 120),
         ("4h", 240),
-        ("sunset", max(0, int(x.get("sunset", 0) - x.get("minute", 0)))),
+        ("sunset", mins_to_sunset),
     ]
     out = {}
-    cap = min(6000, c.get("inverter_limit", 5000))  # safe circuit limit
+    inverter_cap = min(6000, c.get("inverter_limit", 5000))
+    
     for name, mins in horizons:
         if mins <= 0:
-            out[name] = None  # not 0 — missing/invalid
+            out[name] = 0
+            continue
+        # Solar available for this window: current PV tapered to sunset
+        solar_mins = min(mins, mins_to_sunset)
+        # Estimate available solar energy (Wh) then convert to average watts
+        # Taper: assume linear drop to 0 at sunset
+        if mins_to_sunset > 0 and solar_mins > 0:
+            avg_solar = pv * (solar_mins / mins_to_sunset) * 0.5  # rough taper
+            solar_cap = int(avg_solar)
+        else:
+            solar_cap = 0
+        # Also check battery headroom via the forecast
+        cap = min(inverter_cap, max(solar_cap, 0))
+        if cap < 50:
+            out[name] = 0
             continue
         lo, hi, best = 0, cap, 0
-        while hi - lo > 100:
+        while hi - lo > 50:
             mid = (lo + hi) // 2
             try:
                 pred = calculate(x, c, p, extra=mid, extra_min=mins)
