@@ -1,53 +1,49 @@
-# Solar Sentinel 3.0
+# Solar Sentinel
 
-Intelligent energy management dashboard for Home Assistant.  
-Battery forecasting, live surplus budget, automatic load detection, solar waste estimation, battery health, and off-grid performance — all read-only.
+Battery forecasting and energy insights for Home Assistant. Read-only.
 
 ## Features
 
-- Live surplus power budget (30 min / 1 h / 2 h / 4 h / until sunset)
-- Automatic detection of sustained extra load with remaining runtime
-- Solar waste / curtailment estimate
-- Enhanced forecast graph with shading, markers and zoom
-- Yesterday’s prediction vs actual
-- Battery health & degradation tracking
-- Off-grid performance score
-- Tomorrow’s energy outlook
-- Adaptive prediction that learns household patterns
+- Battery forecast graph with morning target
+- Surplus budget (30 min / 1 h / 2 h / 4 h / until sunset) based on forecast solar
+- Real sensors: Surplus Next Hour, Surplus Until Sunset, Time Until Grid
+- `can_run` service to check if a load fits the morning target
+- Adaptive base load from recent nights
 
-Everything remains read-only. No notifications, no appliance switching.
+No notifications, no appliance switching.
 
-## Installation (Marketplace)
+## Installation
 
-1. Go to **Settings → Marketplace**
-2. Top-right → **Add from link**
-3. Paste: `https://github.com/YOUR-USER/solar-sentinel`
-4. Install → complete the config flow
-5. Add the card to a dashboard: `type: custom:solar-sentinel`
+1. **Settings → Marketplace** → Add from link
+2. Paste: `https://github.com/bracebishop-cell/Solar-Sentinel`
+3. Install and restart
+4. The card registers automatically at `/local/solar-sentinel.js`
 
-## Manual installation
-
-Copy `custom_components/solar_sentinel` to `/config/custom_components/`  
-Copy `www/solar-sentinel/solar-sentinel.js` to `/config/www/solar-sentinel/`  
-Restart Home Assistant, add the integration, then add the JS resource.
+Add the card: `type: custom:solar-sentinel`
 
 ## Configuration
 
-Assign your household load, PV, battery SOC, grid import, geyser, and Forecast.Solar entities.  
-Set battery capacity, morning target, and charge ceiling.
+Assign sensors in the card Settings tab, then Sync:
+- Household load, PV power, battery SOC, grid import
+- Geyser (optional — forecast continues if unavailable)
+- Forecast.Solar remaining and tomorrow
 
-South Africa / SAST defaults are included.
+Set battery capacity, morning target, and grid threshold.
 
-## Dashboard card resource
+## Services
 
-After installing the integration, add the Lovelace resource:
+`solar_sentinel.can_run` — check if a load keeps the morning target:
+```yaml
+service: solar_sentinel.can_run
+data:
+  watts: 2000
+  minutes: 90
+```
+Result fires on `solar_sentinel_can_run` event.
 
-1. Settings → Dashboards → ⋮ → Resources → Add resource
-2. URL: `/local/community/Solar-Sentinel/custom_components/solar_sentinel/www/solar-sentinel.js`
-   (Marketplace path)  
-   or  
-   `/homeassistant/custom_components/solar_sentinel/www/solar-sentinel.js` if you serve it manually
-3. Type: JavaScript Module
-4. Hard-refresh the browser
+## Sensors
 
-Then use `type: custom:solar-sentinel` in a card.
+- `sensor.solar_sentinel` — predicted low (%)
+- `sensor.surplus_next_hour` — watts
+- `sensor.surplus_until_sunset` — watts
+- `sensor.time_until_grid` — minutes

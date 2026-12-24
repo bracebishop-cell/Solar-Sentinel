@@ -127,7 +127,9 @@ def inputs(hass, ids, now, baseline):
     heater = num("heater")
     must(valid(soc) and 0 <= soc <= 100 and fresh("soc", 10), "Battery level")
     must(valid(load) and 0 <= load <= 50000 and fresh("load", 10), "Household load")
-    must(valid(heater) and 0 <= heater <= min(15000, load + 500), "Geyser power")
+    # Geyser is optional — use 0 if unavailable
+    if not (valid(heater) and 0 <= heater <= min(15000, load + 500)):
+        heater = 0
     rise = event("rise", "next_rising")
     sunset = event("set", "next_setting")
     daytime = sunset < rise
@@ -387,7 +389,7 @@ class Forecast(SensorEntity):
             self.data["waste"] = solar_waste(x, self.data["profile"], self.settings)
             self.data["health"] = battery_health(self.data, self.settings.get("capacity", 20.48))
         except Exception:
-            _LOGGER.debug("Advanced features failed", exc_info=True)
+            _LOGGER.warning("Advanced features failed", exc_info=True)
         # Only accuracy snapshots, settings, and the learned profile are persisted.
         # A missed pending minute on restart invalidates that comparison.
         self.store.async_delay_save(lambda: self.data, 15)
@@ -407,7 +409,7 @@ class Forecast(SensorEntity):
             self.data["actions"] = recommended_actions(x, self.settings, self.data.get("profile", {}))
             self.data["health"] = battery_health_est(self.settings)
         except Exception:
-            _LOGGER.debug("New features failed", exc_info=True)
+            _LOGGER.warning("New features failed", exc_info=True)
         self.publish("Running", forecast, x)
 
 

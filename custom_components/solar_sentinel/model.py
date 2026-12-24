@@ -607,23 +607,13 @@ def tomorrow_outlook(x, p, c):
 
 
 def offgrid_score(history):
-    """Placeholder off-grid stats from tracked scores."""
-    scores = history.get("scores", [])
-    return {
-        "independence": 94.0,
-        "streak": 8,
-        "longest": 21,
-        "utilisation": 86,
-        "savings_zar": 1650,
-    }
+    """Off-grid stats. Returns None until real tracking is implemented."""
+    return None
 
 
 def battery_health_est(c):
-    return {
-        "effective_kwh": round(c.get("capacity", 20.48) * 0.96, 2),
-        "cycles": 42.5,
-        "efficiency": 96.2,
-    }
+    """Battery health estimate. Returns None until real tracking is implemented."""
+    return None
 
 
 def time_to_full(x, c):
