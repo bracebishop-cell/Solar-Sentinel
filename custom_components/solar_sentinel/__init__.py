@@ -1,5 +1,6 @@
 """Solar Sentinel. No appliance actions or notifications."""
 
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -13,11 +14,21 @@ KEY = "solar_sentinel.engine"
 PLATFORMS = [Platform.SENSOR]
 
 
+def _version():
+    """Read version from manifest for cache-busting."""
+    try:
+        manifest = Path(__file__).parent / "manifest.json"
+        return json.loads(manifest.read_text()).get("version", "0")
+    except Exception:
+        return "0"
+
+
 async def async_setup_entry(hass, entry):
     """Set up Solar Sentinel and auto-register the dashboard card."""
     src = Path(__file__).parent / "www" / "solar-sentinel.js"
     www = Path(hass.config.path("www"))
     dest = www / "solar-sentinel.js"
+    ver = _version()
 
     def _copy():
         www.mkdir(parents=True, exist_ok=True)
@@ -29,8 +40,10 @@ async def async_setup_entry(hass, entry):
     try:
         copied = await hass.async_add_executor_job(_copy)
         if copied:
-            add_extra_js_url(hass, "/local/solar-sentinel.js")
-            _LOGGER.info("Solar Sentinel card registered at /local/solar-sentinel.js")
+            # Versioned URL so browsers always fetch the new file after an update
+            url = f"/local/solar-sentinel.js?v={ver}"
+            add_extra_js_url(hass, url)
+            _LOGGER.info("Solar Sentinel card registered at %s", url)
         else:
             _LOGGER.warning("Solar Sentinel card JS not found in component")
     except Exception as err:

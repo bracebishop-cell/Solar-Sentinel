@@ -1,7 +1,7 @@
 {
   "domain": "solar_sentinel",
   "name": "Solar Sentinel",
-  "version": "3.3.6",
+  "version": "3.3.7",
   "config_flow": true,
   "single_config_entry": true,
   "documentation": "https://github.com/bracebishop-cell/Solar-Sentinel",
