@@ -13,6 +13,7 @@ from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY
 from .model import (
+    can_run,
     time_to_full,
     best_load_windows,
     daily_summary,
@@ -214,6 +215,7 @@ class Forecast(SensorEntity):
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         self.hass.services.async_register(DOMAIN, "configure", self.configure)
+        self.hass.services.async_register(DOMAIN, "can_run", self.can_run_service)
         self.async_on_remove(
             async_track_time_interval(self.hass, self.tick, timedelta(minutes=1))
         )
@@ -267,6 +269,19 @@ class Forecast(SensorEntity):
             except Exception:
                 _LOGGER.exception("Forecast update failed")
                 self.publish("Update failed", None, None)
+
+
+    async def can_run_service(self, call):
+        """Check if a load can run without missing the morning target."""
+        watts = call.data.get("watts", 0)
+        minutes = call.data.get("minutes", 60)
+        x = getattr(self, "_last_inputs", None)
+        if not x:
+            return
+        result = await self.hass.async_add_executor_job(
+            can_run, x, self.settings, self.data.get("profile", {}), watts, minutes
+        )
+        self.hass.bus.async_fire("solar_sentinel_can_run", result)
 
     def publish(self, status, forecast, x):
         if self.closed:
@@ -421,8 +436,14 @@ class SurplusSensor(SensorEntity):
 
     def _update(self):
         engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        if engine.get("status") != "Running":
+            if self._attr_native_value is not None:
+                self._attr_native_value = None
+                self.async_write_ha_state()
+            return
         table = engine.get("surplus_table") or {}
-        val = table.get(self._key)
+        key = {"next_hour": "1h", "sunset": "sunset"}.get(self._key, self._key)
+        val = table.get(key)
         if val != self._attr_native_value:
             self._attr_native_value = val
             self.async_write_ha_state()

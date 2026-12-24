@@ -572,7 +572,7 @@ def surplus_table(x, c, p):
                     hi = mid
             except Exception:
                 break
-        out[name] = int(best // 50) * 50 if best > 0 else None
+        out[name] = int(best // 50) * 50
     return out
 
 
