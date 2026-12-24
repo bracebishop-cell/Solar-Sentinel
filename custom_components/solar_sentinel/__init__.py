@@ -17,19 +17,24 @@ async def async_setup_entry(hass, entry):
     """Set up Solar Sentinel and auto-register the dashboard card."""
     src = Path(__file__).parent / "www" / "solar-sentinel.js"
     www = Path(hass.config.path("www"))
-    www.mkdir(parents=True, exist_ok=True)
     dest = www / "solar-sentinel.js"
 
-    if src.exists():
-        try:
+    def _copy():
+        www.mkdir(parents=True, exist_ok=True)
+        if src.exists():
             shutil.copy2(src, dest)
-            # Register so Lovelace can find the custom element without a manual resource
+            return True
+        return False
+
+    try:
+        copied = await hass.async_add_executor_job(_copy)
+        if copied:
             add_extra_js_url(hass, "/local/solar-sentinel.js")
             _LOGGER.info("Solar Sentinel card registered at /local/solar-sentinel.js")
-        except Exception as err:
-            _LOGGER.warning("Could not auto-register Solar Sentinel card: %s", err)
-    else:
-        _LOGGER.warning("Solar Sentinel card JS not found in component")
+        else:
+            _LOGGER.warning("Solar Sentinel card JS not found in component")
+    except Exception as err:
+        _LOGGER.warning("Could not auto-register Solar Sentinel card: %s", err)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
