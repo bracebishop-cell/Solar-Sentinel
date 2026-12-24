@@ -19,7 +19,7 @@ No notifications, no appliance switching.
 1. **HACS → Custom repositories** → Add `https://github.com/bracebishop-cell/Solar-Sentinel` as **Integration**
 2. Install **Solar Sentinel** and restart Home Assistant
 3. **Settings → Devices & services → Add integration → Solar Sentinel**
-4. The card registers automatically at `/solar_sentinel_static/solar-sentinel.js?v=3.7.0`
+4. The card registers automatically at `/solar_sentinel_static/solar-sentinel.js?v=3.7.1`
 
 Add the card: `type: custom:solar-sentinel`
 
