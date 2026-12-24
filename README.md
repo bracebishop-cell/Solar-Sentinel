@@ -54,3 +54,18 @@ response_variable: result
 - `sensor.surplus_next_hour` — morning-target budget, 1 h (W)
 - `sensor.surplus_until_sunset` — morning-target budget, until sunset (W)
 - `sensor.time_until_grid` — minutes until grid threshold
+
+## Card options
+
+```yaml
+type: custom:solar-sentinel
+show_horizon: true       # Surplus budget bars (30 min / 1 h / 2 h / 3 h / 4 h / until sunset)
+show_load_banner: true   # Power-now / heavy-load banner under the header
+show_tomorrow: true      # Tomorrow outlook (hidden if tomorrow's forecast is unavailable)
+show_whatif: true        # What-if sliders for an extra load
+show_windows: true       # Best windows for heavy loads on the Solar view
+horizon_source: card     # card (default): card's own forecast at the expected load; engine: engine surplus_table
+entities: {}             # optional sensor mapping overrides
+```
+
+Every `show_*` option defaults to `true`; set it to `false` to hide that section. The card has no visual editor, so set these in YAML. Each new section hides itself if the data it needs is missing.
