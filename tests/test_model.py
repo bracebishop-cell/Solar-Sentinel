@@ -173,15 +173,9 @@ def test_series_size_and_scenario_parity():
     assert payload_bytes < 4500
 
 
-def test_what_if_and_best_windows():
+def test_best_windows():
     p = M.train({}, IDS, CFG, NOW)
     x = make_x(minute=840, soc=90, pv=2500, rem=6000)
-    w_now = V.what_if(x, CFG, p, watts=2000, minutes=90, start_in=0)
-    w_late = V.what_if(x, CFG, p, watts=2000, minutes=90, start_in=120)
-    w_low = V.what_if(x, CFG, p, watts=3000, minutes=60, soc=50)
-    assert w_now["ok"] is True
-    assert w_late["ok"] is False and w_late["delta"] < -5
-    assert w_low["ok"] is False
 
     wins = V.best_windows(x, CFG, p, now=NOW)
     assert len(wins) >= 1
@@ -279,3 +273,14 @@ def test_surplus_units_average_watts():
         if row["minutes"]:
             avg = row["surplus_wh"] * 60 / row["minutes"]
             assert 0 <= avg - row["w"] < 10.5 or row["w"] == CFG["inverterLimit"]
+
+
+def test_what_if_removed():
+    import inspect
+    assert not hasattr(V, "what_if")
+    params = inspect.signature(M.calculate).parameters
+    assert "extra_at" not in params and "soc0" not in params
+    root = ROOT
+    for name in ("sensor.py", "services.yaml", "visuals.py", "www/solar-sentinel.js"):
+        text = (root / name).read_text().lower()
+        assert "what_if" not in text and "whatif" not in text.replace("show_whatif", ""), name

@@ -1,4 +1,4 @@
-SOLAR SENTINEL 3.7.2
+SOLAR SENTINEL 3.7.3
 Local battery forecasting • HACS ready • South Africa
 
 QUICK START

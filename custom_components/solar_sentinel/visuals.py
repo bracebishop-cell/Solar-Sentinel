@@ -1,4 +1,4 @@
-"""Backend payload builders for Solar Sentinel visuals and what-if queries."""
+"""Backend payload builders for Solar Sentinel visuals."""
 
 from datetime import timedelta
 
@@ -182,46 +182,3 @@ def best_windows(x, c, p, now=None, traces=None, min_w=500, step=30):
             out.append(item)
     out.sort(key=lambda w: -w["avg_surplus_w"] * w["minutes"])
     return out[:3]
-
-
-def what_if(x, c, p, watts=0, minutes=60, start_in=0, soc=None, include_series=False, now=None):
-    """Simulate an additional load of watts for minutes starting in start_in min."""
-    watts = max(0, min(30000, int(watts or 0)))
-    minutes = max(0, min(720, int(minutes or 0)))
-    start_in = max(0, min(1440, int(start_in or 0)))
-    if soc is not None:
-        soc = max(0.0, min(100.0, float(soc)))
-    base = calculate(x, c, p, soc0=soc)["expected"]
-    alt_traces = {} if include_series and now is not None else None
-    alt = calculate(
-        x,
-        c,
-        p,
-        extra=watts,
-        extra_min=minutes,
-        extra_at=start_in,
-        soc0=soc,
-        trace=alt_traces,
-    )
-    a = alt["expected"]
-    resp = {
-        "ok": a["ok"],
-        "morning_soc": a["low"],
-        "baseline_morning_soc": base["low"],
-        "delta": round(a["low"] - base["low"], 2),
-        "sunrise_soc": a["rise"],
-        "grid_in_min": a["grid"],
-        "reduce_in": alt["reduce_in"],
-        "limit": alt["limit"],
-        "inputs": {
-            "watts": watts,
-            "minutes": minutes,
-            "start_in": start_in,
-            "soc": soc if soc is not None else x["soc"],
-        },
-    }
-    if alt_traces is not None and now is not None:
-        s = build_series(x, c, p, now, res=alt, traces=alt_traces, step=15)
-        if s:
-            resp["series"] = {"t": s["t"], "soc": s["soc"]["expected"]}
-    return resp

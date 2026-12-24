@@ -11,7 +11,6 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
@@ -44,7 +43,6 @@ from .visuals import (
     build_series,
     shape_payload,
     surplus_gauges,
-    what_if,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -254,12 +252,6 @@ class Forecast(SensorEntity):
         await super().async_added_to_hass()
         self.hass.services.async_register(DOMAIN, "configure", self.configure)
         self.hass.services.async_register(DOMAIN, "can_run", self.can_run_service)
-        self.hass.services.async_register(
-            DOMAIN,
-            "what_if",
-            self.what_if_service,
-            supports_response=SupportsResponse.ONLY,
-        )
         self.async_on_remove(
             async_track_time_interval(self.hass, self.tick, timedelta(minutes=1))
         )
@@ -267,7 +259,7 @@ class Forecast(SensorEntity):
 
     async def async_will_remove_from_hass(self):
         self.closed = True
-        for svc in ("configure", "can_run", "what_if"):
+        for svc in ("configure", "can_run"):
             if self.hass.services.has_service(DOMAIN, svc):
                 self.hass.services.async_remove(DOMAIN, svc)
         async with self.lock:
@@ -328,25 +320,6 @@ class Forecast(SensorEntity):
             can_run, x, self.settings, self.data.get("profile", {}), watts, minutes
         )
         self.hass.bus.async_fire("solar_sentinel_can_run", result)
-
-    async def what_if_service(self, call):
-        """Simulate an extra load and return the result directly."""
-        x = self._last_inputs
-        if not x:
-            raise HomeAssistantError("Solar Sentinel forecast is not running yet")
-        now = datetime.now(ZONE)
-        return await self.hass.async_add_executor_job(
-            what_if,
-            x,
-            self.settings,
-            self.data.get("profile", {}),
-            call.data.get("watts", 0),
-            call.data.get("minutes", 60),
-            call.data.get("start_in", 0),
-            call.data.get("soc"),
-            bool(call.data.get("include_series", False)),
-            now,
-        )
 
     def publish(self, status, forecast, x):
         if self.closed:

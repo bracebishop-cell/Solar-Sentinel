@@ -316,7 +316,7 @@ def filtered(samples, minute, raw):
     return recent + [(minute, raw)], steady
 
 
-def calculate(x, c, p, extra=0, extra_min=0, trace=None, extra_at=0, soc0=None, shape=None):
+def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None):
     start = x["minute"] + (1440 if x["predawn"] else 0)
     SHAPE = shape or p.get("shape") or DEFAULT_SHAPE
     sunset = x["sunset"]
@@ -389,7 +389,7 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, extra_at=0, soc0=None, 
     length = len(slots)
 
     def run(n, scenario=0, cap=1e9):
-        b = x["soc"] if soc0 is None else soc0
+        b = x["soc"]
         low = b if start >= sunset else math.inf
         grid = 0 if b <= c["gridLevel"] else None
         one = b
@@ -397,7 +397,7 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, extra_at=0, soc0=None, 
         at_sunrise = b
         for i, (t, light, w, heat, ongoing, usual, reserve) in enumerate(slots):
             demand = ongoing if i < n else min(usual, cap)
-            if extra and extra_at <= i < extra_at + extra_min:
+            if extra and i < extra_min:
                 demand += extra
             power = sun[i]
             if scenario and i >= 15:
