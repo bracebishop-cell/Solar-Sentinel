@@ -316,9 +316,25 @@ def filtered(samples, minute, raw):
     return recent + [(minute, raw)], steady
 
 
+def active_shape(p):
+    """Hourly solar shape the forecast actually uses.
+
+    Training keeps a partially learned shape even when fewer than 8 hours qualify,
+    but marks shapeSource "default" in that case. Honour that flag so the forecast,
+    surplus and the card all use the built-in default until the shape is learned.
+    Profiles saved without shapeSource keep their stored shape.
+    """
+    shape = p.get("shape")
+    if p.get("shapeSource") == "default":
+        return DEFAULT_SHAPE
+    if isinstance(shape, (list, tuple)) and len(shape) == 24:
+        return shape
+    return DEFAULT_SHAPE
+
+
 def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None):
     start = x["minute"] + (1440 if x["predawn"] else 0)
-    SHAPE = shape or p.get("shape") or DEFAULT_SHAPE
+    SHAPE = shape or active_shape(p)
     sunset = x["sunset"]
     rise = x["sunrise"]
     day = start < 1440
@@ -625,9 +641,7 @@ def forecast_daylight_curve(x, c, p):
     sunset = x.get("sunset", 1080)
     if x.get("predawn") or minute < sunrise or minute >= sunset:
         return [], "night", 0.0
-    shape = p.get("shape") or DEFAULT_SHAPE
-    if not (isinstance(shape, (list, tuple)) and len(shape) == 24):
-        shape = DEFAULT_SHAPE
+    shape = active_shape(p)
     factor = p.get("factor", 1)
     factor = factor if valid(factor) and factor > 0 else 1
     weather = c.get("weather", 100) / 100

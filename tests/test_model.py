@@ -284,3 +284,28 @@ def test_what_if_removed():
     for name in ("sensor.py", "services.yaml", "visuals.py", "www/solar-sentinel.js"):
         text = (root / name).read_text().lower()
         assert "what_if" not in text and "whatif" not in text.replace("show_whatif", ""), name
+
+
+def test_partial_shape_marked_default_uses_default_shape():
+    p = M.train({}, IDS, CFG, NOW)
+    part = [0, 0, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 4000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    x = make_x(minute=720, soc=95, pv=300, raw=400, rem=12000, fpow=3300)
+    base, _ = M.surplus_detail(x, CFG, dict(p, shape=None, shapeSource="default"), {})
+    partial, _ = M.surplus_detail(x, CFG, dict(p, shape=part, shapeSource="default"), {})
+    learned, _ = M.surplus_detail(x, CFG, dict(p, shape=part, shapeSource="learned"), {})
+    assert partial == base
+    assert learned != base
+    assert M.active_shape(dict(p, shape=part, shapeSource="default")) == list(M.DEFAULT_SHAPE)
+    legacy = dict(p, shape=part); legacy.pop("shapeSource"); assert M.active_shape(legacy) == part
+
+
+def test_best_windows_ignore_throttled_live_pv():
+    p = M.train({}, IDS, CFG, NOW)
+    starts = []
+    for pv in (300, 3500):
+        x = make_x(minute=660, soc=95, pv=pv, raw=400, rem=14000, fpow=3300)
+        tr = {}
+        M.calculate(x, CFG, p, trace=tr)
+        wins = V.best_windows(x, CFG, p, traces=tr)
+        starts.append(wins[0]["start_min"] if wins else None)
+    assert starts[0] == starts[1] == 660
