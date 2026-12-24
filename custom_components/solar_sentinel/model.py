@@ -602,66 +602,159 @@ def expected_solar(x, p):
     return x.get("forecast") or x.get("pv") or 0
 
 
-def surplus_table(x, c, p, trace=None):
-    """Morning-target discretionary budget (W) per horizon, capped by forecast solar."""
+SURPLUS_HORIZONS = (("30m", 30), ("1h", 60), ("2h", 120), ("3h", 180), ("4h", 240), ("sunset", None))
+
+
+def forecast_daylight_curve(x, c, p):
+    """Uncurtailed forecast PV (W) for each minute from now to sunset today.
+
+    The learned/default hourly solar shape is scaled so that its integral from now to
+    sunset equals Forecast.Solar's *remaining today* energy x learned factor x weather
+    adjustment. Live PV is never used, because the MPPT throttles PV to the load when
+    the battery is full or the load is low.
+
+    Returns (curve, source, target_wh). source is one of:
+      "remaining_today"  - scaled from Forecast.Solar remaining today
+      "forecast_power_now" - remaining today missing/zero in daylight: shape fitted to
+                             Forecast.Solar power-production-now instead
+      "unavailable"     - no usable forecast (curve empty)
+      "night"           - before sunrise, after sunset or predawn (curve empty)
+    """
+    minute = x.get("minute", 0) % 1440
+    sunrise = x.get("sunrise", 300)
+    sunset = x.get("sunset", 1080)
+    if x.get("predawn") or minute < sunrise or minute >= sunset:
+        return [], "night", 0.0
+    shape = p.get("shape") or DEFAULT_SHAPE
+    if not (isinstance(shape, (list, tuple)) and len(shape) == 24):
+        shape = DEFAULT_SHAPE
+    factor = p.get("factor", 1)
+    factor = factor if valid(factor) and factor > 0 else 1
+    weather = c.get("weather", 100) / 100
+    t0 = int(minute)
+    t1 = int(math.ceil(sunset))
+    weights = [
+        max(0, shape[(t // 60) % 24] or 0) if sunrise <= t + 0.5 < sunset else 0
+        for t in range(t0, t1)
+    ]
+    shape_wh = sum(weights) / 60
+    rem = x.get("rem")
+    rem = rem if valid(rem) and rem > 0 else 0
+    pv_cap = c.get("pvPeak", 12000)
+    if rem > 0:
+        target = rem * factor * weather
+        if shape_wh > 0:
+            scale = target / shape_wh
+            curve = [min(pv_cap, w * scale) for w in weights]
+        else:
+            # Shape has no daylight left: spread the remaining energy evenly.
+            n = max(1, len(weights))
+            curve = [min(pv_cap, target * 60 / n)] * len(weights)
+        return curve, "remaining_today", target
+    fpow = x.get("fpow")
+    if valid(fpow) and fpow > 0 and shape_wh > 0:
+        hour_now = shape[(t0 // 60) % 24] or 0
+        ref = hour_now if hour_now > 0 else (sum(weights) / len(weights))
+        scale = fpow * factor * weather / ref if ref > 0 else 0
+        curve = [min(pv_cap, w * scale) for w in weights]
+        return curve, "forecast_power_now", sum(curve) / 60
+    return [], "unavailable", 0.0
+
+
+def battery_topup_wh(x, c):
+    """Solar energy (Wh) still needed to charge the battery from its current SOC to the ceiling."""
+    soc = x.get("soc", 0) or 0
+    ceiling = c.get("ceiling", 90)
+    if soc >= ceiling:
+        return 0.0
+    eff = max(0.01, c.get("chargePct", 95) / 100)
+    return (ceiling - soc) / 100 * c.get("capacity", 20.48) * 1000 / eff
+
+
+def surplus_detail(x, c, p, trace=None):
+    """Forecast-based surplus budget per horizon.
+
+    For each horizon H (clipped at sunset):
+      solar_wh   = integral of the uncurtailed forecast curve over H
+      load_wh    = expected house load + planned geyser over H (from the forecast trace)
+      battery_wh = solar still needed to top the battery up to the ceiling, limited to
+                   the net solar (solar - load) expected over H, so a short horizon is
+                   only charged with the energy the battery can absorb in that time.
+                   Over the rest of the day the full top-up is reserved, which keeps the
+                   morning target protected.
+      surplus_wh = max(0, solar_wh - load_wh - battery_wh)
+      surplus_w  = surplus_wh / (H hours)   (average W available over the horizon)
+
+    Live PV is reported for information only and never limits the result.
+    """
+    curve, source, target = forecast_daylight_curve(x, c, p)
     minute = x.get("minute", 0) % 1440
     sunset = x.get("sunset", 1080)
-    mins_to_sunset = max(0, int(sunset - minute))
-    if x.get("predawn"):
-        mins_to_sunset = 0
-    pv = x.get("pv", 0) or 0
-    fpow = x.get("fpow")
-    factor = p.get("factor", 1)
-    weather = c.get("weather", 100) / 100
-
-    # Get expected PV curve from trace (or run once) so MPPT curtailment doesn't zero out surplus
-    exp_trace = trace.get("expected") if isinstance(trace, dict) else trace
-    if not exp_trace:
-        exp_trace = []
-        calculate(x, c, p, trace=exp_trace)
-    pv_curve = [row[2] for row in exp_trace]
-    live_est = max(pv, (fpow * factor * weather) if valid(fpow) else 0)
-    if len(pv_curve) > 15:
-        live_est = max(live_est, pv_curve[15])
-
-    horizons = [
-        ("30m", 30),
-        ("1h", 60),
-        ("2h", 120),
-        ("4h", 240),
-        ("sunset", mins_to_sunset),
-    ]
-    out = {}
-    inverter_cap = int(c.get("inverterLimit", c.get("inverter_limit", 12000)))
-
-    for name, mins in horizons:
-        if mins <= 0 or mins_to_sunset <= 0:
-            out[name] = 0
-            continue
-        solar_mins = min(mins, mins_to_sunset)
-        seg = pv_curve[:solar_mins]
-        if seg:
-            # First 15 min of pv_curve uses live PV; substitute uncurtailed estimate there
-            eff = [max(v, live_est) if idx < 15 else v for idx, v in enumerate(seg)]
-            solar_cap = int(sum(eff) / len(eff))
-        else:
-            solar_cap = int(expected_solar(x, p))
-        cap = min(inverter_cap, max(solar_cap, 0))
-        if cap < 50:
-            out[name] = 0
-            continue
-        lo, hi, best = 0, cap, 0
-        while hi - lo > 50:
-            mid = (lo + hi) // 2
-            pred = calculate(x, c, p, extra=mid, extra_min=mins)
-            if pred["expected"]["ok"]:
-                best = mid
-                lo = mid
+    to_sunset = len(curve)
+    topup = battery_topup_wh(x, c)
+    loads = []
+    if curve:
+        tr = trace.get("expected") if isinstance(trace, dict) else trace
+        if not tr:
+            tr = []
+            calculate(x, c, p, trace=tr)
+        base_load = (x.get("steady") if valid(x.get("steady")) else x.get("raw", 0)) or 0
+        for i in range(to_sunset):
+            if i < len(tr):
+                loads.append(max(0, tr[i][3] or 0) + max(0, tr[i][4] or 0))
             else:
-                hi = mid
-        out[name] = int(best // 50) * 50
-    return out
+                loads.append(base_load)
+    day_net = max(0.0, sum(curve) / 60 - sum(loads) / 60)
+    inv = int(c.get("inverterLimit", c.get("inverter_limit", 12000)))
+    table, rows = {}, {}
+    for name, mins in SURPLUS_HORIZONS:
+        span = to_sunset if mins is None else min(mins, to_sunset)
+        if not curve or span <= 0:
+            table[name] = 0
+            rows[name] = {"minutes": 0, "solar_wh": 0, "load_wh": 0, "battery_wh": 0, "surplus_wh": 0, "w": 0}
+            continue
+        solar_wh = sum(curve[:span]) / 60
+        load_wh = sum(loads[:span]) / 60
+        net = max(0.0, solar_wh - load_wh)
+        if mins is None or span >= to_sunset:
+            batt = min(topup, day_net)
+        else:
+            batt = min(topup, net)
+        surplus_wh = max(0.0, solar_wh - load_wh - batt)
+        w = surplus_wh * 60 / span
+        w = int(min(inv, w) // 10) * 10
+        table[name] = w
+        rows[name] = {
+            "minutes": int(span),
+            "solar_wh": int(round(solar_wh)),
+            "load_wh": int(round(load_wh)),
+            "battery_wh": int(round(batt)),
+            "surplus_wh": int(round(surplus_wh)),
+            "w": w,
+        }
+    detail = {
+        "method": "forecast_remaining",
+        "source": source,
+        "available": source in ("remaining_today", "forecast_power_now"),
+        "factor": p.get("factor", 1),
+        "remaining_forecast_wh": int(round(x.get("rem") or 0)),
+        "scaled_remaining_wh": int(round(target)),
+        "curve_remaining_wh": int(round(sum(curve) / 60)),
+        "battery_topup_wh": int(round(topup)),
+        "minutes_to_sunset": int(max(0, to_sunset)),
+        "live_pv_w": int(x.get("pv", 0) or 0),
+        "already_generated_note": (
+            "Forecast.Solar remaining-today already excludes solar expected earlier in the day, "
+            "so generated energy is not subtracted again. No PV-energy-today sensor is configured."
+        ),
+        "horizons": rows,
+    }
+    return table, detail
 
+
+def surplus_table(x, c, p, trace=None):
+    """Forecast-based surplus budget (average W) per horizon: 30m, 1h, 2h, 3h, 4h, sunset."""
+    return surplus_detail(x, c, p, trace)[0]
 
 
 def load_banner(x, p):

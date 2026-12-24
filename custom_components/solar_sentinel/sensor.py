@@ -31,7 +31,7 @@ from .model import (
     scores,
     solar_vs_forecast,
     solar_waste_est,
-    surplus_table,
+    surplus_detail,
     time_to_full,
     tomorrow_outlook,
     track,
@@ -369,6 +369,7 @@ class Forecast(SensorEntity):
             "series": self.data.get("series_compact"),
             "series_available": self.data.get("series_compact") is not None,
             "surplus_table": self.data.get("surplus_table"),
+            "surplus_detail": self.data.get("surplus_detail"),
             "load_banner": self.data.get("load_banner"),
             "waste": self.data.get("waste"),
             "tomorrow": self.data.get("tomorrow"),
@@ -454,19 +455,20 @@ class Forecast(SensorEntity):
         def _compute_all():
             traces = {}
             fc = calculate(x, self.settings, profile, trace=traces)
-            budget = surplus_table(x, self.settings, profile, trace=traces)
-            gauges = surplus_gauges(x, self.settings, profile, budget, res=fc, traces=traces)
+            budget, surplus_info = surplus_detail(x, self.settings, profile, trace=traces)
+            gauges = surplus_gauges(x, self.settings, profile, budget, res=fc, traces=traces, detail=surplus_info)
             windows = best_windows(x, self.settings, profile, now=now, traces=traces)
             s15 = build_series(x, self.settings, profile, now, res=fc, traces=traces, step=15)
             s10 = build_series(x, self.settings, profile, now, res=fc, traces=traces, step=10)
-            return fc, budget, gauges, windows, s15, s10
+            return fc, budget, gauges, windows, s15, s10, surplus_info
 
-        forecast, budget, gauges, windows, s15, s10 = (
+        forecast, budget, gauges, windows, s15, s10, surplus_info = (
             await self.hass.async_add_executor_job(_compute_all)
         )
         track(self.data, minute, x["soc"], x["grid"], forecast["expected"])
 
         self.data["surplus_table"] = budget
+        self.data["surplus_detail"] = surplus_info
         self.data["gauges"] = gauges
         self.data["windows"] = windows
         self.data["series_compact"] = s15
@@ -500,7 +502,7 @@ class Forecast(SensorEntity):
 
 
 class SurplusSensor(SensorEntity):
-    """Expose a morning-target budget horizon as its own sensor."""
+    """Expose a forecast-based surplus budget horizon as its own sensor."""
 
     _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.POWER

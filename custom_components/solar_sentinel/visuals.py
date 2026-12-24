@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from .model import DEFAULT_SHAPE, calculate, valid
+from .model import DEFAULT_SHAPE, calculate, forecast_daylight_curve, surplus_detail, valid
 
 
 def _start_axis(x):
@@ -69,31 +69,29 @@ def build_series(x, c, p, now, res=None, traces=None, step=15):
 
 
 def expected_pv_now(x, c, p, series_pv_next=None):
-    """Expected uncurtailed PV power (W) right now."""
+    """Expected uncurtailed PV power (W) right now, from the forecast (never limited by live PV)."""
+    curve, source, _ = forecast_daylight_curve(x, c, p)
+    if curve:
+        return curve[0]
+    if source == "night":
+        return 0
     fpow = x.get("fpow")
-    factor = p.get("factor", 1)
-    weather = c.get("weather", 100) / 100
     if valid(fpow):
-        est = fpow * factor * weather
-    elif series_pv_next is not None:
-        est = series_pv_next
-    else:
-        est = 0
-    return max(x.get("pv", 0) or 0, est)
+        return fpow * p.get("factor", 1) * c.get("weather", 100) / 100
+    return 0
 
 
-def surplus_gauges(x, c, p, budget_table, res=None, traces=None):
-    """Structured gauge payloads: PV surplus now, spare next hour, morning-target budget."""
-    if traces is None or res is None:
-        traces = {}
-        res = calculate(x, c, p, trace=traces)
-    tr = traces.get("expected") or []
-    nxt = tr[min(15, len(tr) - 1)][2] if tr else None
-    pv_exp = expected_pv_now(x, c, p, nxt)
+def surplus_gauges(x, c, p, budget_table, res=None, traces=None, detail=None):
+    """Structured gauge payloads: forecast PV surplus now, forecast surplus next hour, forecast surplus budget."""
+    if detail is None:
+        table, detail = surplus_detail(x, c, p, traces)
+        if not budget_table:
+            budget_table = table
+    pv_exp = expected_pv_now(x, c, p)
     load = x.get("raw", 0) or 0
     geyser = x.get("heater", 0) or 0
-    daylight = x["sunrise"] <= x["minute"] < x["sunset"] and not x["predawn"]
-    pv_surplus = max(0, pv_exp - load - geyser) if daylight else 0
+    daylight = detail["source"] != "night"
+    pv_surplus = max(0, pv_exp - load - geyser) if daylight and detail["available"] else 0
     shape = p.get("shape") or DEFAULT_SHAPE
     scale_max = int(c.get("pvPeak", max(max(shape) * 1.2, 6000)))
     inv_max = int(c.get("inverterLimit", 12000))
@@ -104,21 +102,28 @@ def surplus_gauges(x, c, p, budget_table, res=None, traces=None):
             "pv_live_w": int(x.get("pv", 0) or 0),
             "load_w": int(load),
             "geyser_w": int(geyser),
+            "source": detail["source"],
             "min": 0,
             "max": scale_max,
         },
         "spare_1h": {
-            "w": res["expected"]["spare"],
+            "w": int((budget_table or {}).get("1h", 0) or 0),
+            "basis": "forecast surplus budget, next hour",
             "min": 0,
             "max": scale_max,
         },
         "budget": {
-            "label": "Morning-target budget",
+            "label": "Forecast surplus budget",
             "horizons": budget_table,
             "unit": "W",
             "min": 0,
             "max": inv_max,
-            "meaning": "Extra constant load over the horizon that still keeps the morning target.",
+            "meaning": (
+                "Average extra power over each window from forecast solar still to come today "
+                "(scaled by the learned factor), minus expected house load and the solar still "
+                "needed to top the battery up to its ceiling. Live PV does not limit it."
+            ),
+            "detail": detail,
         },
     }
 

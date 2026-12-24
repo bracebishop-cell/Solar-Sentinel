@@ -113,10 +113,14 @@ def test_throttled_pv_surplus_and_gauges():
     assert abs(st_curt["1h"] - st_full["1h"]) <= 300
 
     g_curt = V.surplus_gauges(x_curt, CFG, p, st_curt, res=r_curt, traces=tr_curt)
-    assert g_curt["pv_surplus_now"]["w"] == 2600
-    assert g_curt["pv_surplus_now"]["pv_expected_w"] == 3300
+    assert g_curt["pv_surplus_now"]["pv_expected_w"] > 3300  # from the remaining-today curve, not fpow/live PV
     assert g_curt["pv_surplus_now"]["pv_live_w"] == 900
-    assert g_curt["budget"]["label"] == "Morning-target budget"
+    assert g_curt["budget"]["label"] == "Forecast surplus budget"
+    # PV Surplus Now is forecast-based too: same with throttled or unthrottled live PV
+    g_full = V.surplus_gauges(x_full, CFG, p, st_full, res=r_full, traces=tr_full)
+    assert g_curt["pv_surplus_now"]["w"] == g_full["pv_surplus_now"]["w"] > 2000
+    assert g_curt["pv_surplus_now"]["pv_live_w"] == 900
+    assert g_curt["spare_1h"]["w"] == st_curt["1h"]
 
 
 def test_flat_load_and_no_geyser_training():
@@ -199,3 +203,79 @@ def test_predawn_series_timestamps_match_today():
     assert s is not None
     assert s["t"][0] == int(pre_now.timestamp())
     assert s["marks"]["sunrise"] == int(datetime(2026, 12, 24, 5, 0, tzinfo=M.ZONE).timestamp())
+
+
+# ---- v3.7.2 forecast-based surplus ----
+
+def test_surplus_battery_full_low_load_throttled_pv_large_surplus():
+    p = M.train({}, IDS, CFG, NOW)
+    throttled = make_x(minute=720, soc=95, pv=300, raw=400, rem=12000, fpow=3300)
+    unthrottled = make_x(minute=720, soc=95, pv=3400, raw=400, rem=12000, fpow=3300)
+    st_t = M.surplus_table(throttled, CFG, p)
+    st_u = M.surplus_table(unthrottled, CFG, p)
+    assert st_t == st_u  # live PV never changes the budget
+    assert set(st_t) == {"30m", "1h", "2h", "3h", "4h", "sunset"}
+    assert st_t["30m"] >= 2000 and st_t["1h"] >= 2000
+    assert st_t["sunset"] > 0
+    assert all(v % 10 == 0 and v >= 0 for v in st_t.values())
+    _, d = M.surplus_detail(throttled, CFG, p)
+    assert d["source"] == "remaining_today" and d["battery_topup_wh"] == 0
+    assert abs(d["curve_remaining_wh"] - 12000) <= 50
+
+
+def test_surplus_late_afternoon_little_forecast_small():
+    p = M.train({}, IDS, CFG, NOW)
+    noon = M.surplus_table(make_x(minute=720, soc=95, pv=300, rem=12000), CFG, p)
+    late = M.surplus_table(make_x(minute=990, soc=95, pv=500, rem=1500, fpow=900), CFG, p)
+    assert late["sunset"] == 0
+    assert late["1h"] < noon["1h"]
+    assert late["30m"] < noon["30m"]
+
+
+def test_surplus_night_and_predawn_zero():
+    p = M.train({}, IDS, CFG, NOW)
+    for x in (
+        make_x(minute=1260, soc=80, pv=0, rem=0),
+        make_x(minute=180, soc=40, pv=0, rem=18000, predawn=True),
+        make_x(minute=1140, soc=80, pv=0, rem=0),
+    ):
+        st, d = M.surplus_detail(x, CFG, p)
+        assert all(v == 0 for v in st.values())
+        assert d["source"] == "night"
+        g = V.surplus_gauges(x, CFG, p, st)
+        assert g["pv_surplus_now"]["w"] == 0 and g["spare_1h"]["w"] == 0
+
+
+def test_surplus_missing_forecast_graceful():
+    p = M.train({}, IDS, CFG, NOW)
+    x = make_x(minute=720, soc=95, pv=3000, rem=0, fpow=None)
+    st, d = M.surplus_detail(x, CFG, p)
+    assert all(v == 0 for v in st.values())
+    assert d["source"] == "unavailable" and d["available"] is False
+    g = V.surplus_gauges(x, CFG, p, st)
+    assert g["budget"]["detail"]["source"] == "unavailable"
+    # Remaining-today missing but forecast power now present: degrade to that forecast
+    st2, d2 = M.surplus_detail(make_x(minute=720, soc=95, pv=300, rem=0, fpow=3000), CFG, p)
+    assert d2["source"] == "forecast_power_now" and st2["1h"] > 0
+
+
+def test_surplus_reserves_battery_topup_and_learned_factor():
+    p = M.train({}, IDS, CFG, NOW)
+    low = M.surplus_table(make_x(minute=720, soc=50, pv=3000, rem=12000), CFG, p)
+    full = M.surplus_table(make_x(minute=720, soc=95, pv=3000, rem=12000), CFG, p)
+    assert low["sunset"] < full["sunset"]
+    assert low["30m"] == 0  # near-term net solar goes to charging the battery
+    p2 = dict(p, factor=0.8)
+    scaled = M.surplus_table(make_x(minute=720, soc=95, pv=3000, rem=12000), CFG, p2)
+    assert scaled["1h"] < full["1h"]
+    _, d = M.surplus_detail(make_x(minute=720, soc=95, pv=3000, rem=12000), CFG, p2)
+    assert d["scaled_remaining_wh"] == 9600
+
+
+def test_surplus_units_average_watts():
+    p = M.train({}, IDS, CFG, NOW)
+    _, d = M.surplus_detail(make_x(minute=720, soc=95, pv=3000, rem=12000), CFG, p)
+    for k, row in d["horizons"].items():
+        if row["minutes"]:
+            avg = row["surplus_wh"] * 60 / row["minutes"]
+            assert 0 <= avg - row["w"] < 10.5 or row["w"] == CFG["inverterLimit"]
