@@ -13,21 +13,21 @@ DOMAIN = "solar_sentinel"
 KEY = "solar_sentinel.engine"
 PLATFORMS = [Platform.SENSOR]
 
-
-def _version():
+# Read version once at import time (outside the event loop)
+def _load_version():
     try:
         manifest = Path(__file__).parent / "manifest.json"
         return json.loads(manifest.read_text()).get("version", "0")
     except Exception:
         return "0"
 
+VERSION = _load_version()
+
 
 async def async_setup_entry(hass, entry):
     """Set up Solar Sentinel and register the card from the integration folder."""
-    ver = _version()
     www_path = Path(__file__).parent / "www"
 
-    # Register static path so the card is served directly from the integration
     try:
         await hass.http.async_register_static_paths([
             StaticPathConfig(
@@ -36,14 +36,13 @@ async def async_setup_entry(hass, entry):
                 cache_headers=False,
             )
         ])
-        url = f"/{DOMAIN}_static/solar-sentinel.js?v={ver}"
+        url = f"/{DOMAIN}_static/solar-sentinel.js?v={VERSION}"
         add_extra_js_url(hass, url)
         _LOGGER.info("Solar Sentinel card registered at %s", url)
     except Exception as err:
         _LOGGER.warning("Could not register card path: %s", err)
-        # Fallback: still try the old method
         try:
-            add_extra_js_url(hass, f"/local/solar-sentinel.js?v={ver}")
+            add_extra_js_url(hass, f"/local/solar-sentinel.js?v={VERSION}")
         except Exception:
             pass
 
