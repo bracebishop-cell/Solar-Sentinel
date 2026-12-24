@@ -181,7 +181,13 @@ def inputs(hass, ids, now, baseline):
 async def async_setup_entry(hass, entry, async_add_entities):
     store = Store(hass, 1, KEY)
     data = await store.async_load() or {}
-    async_add_entities([Forecast(store, data)])
+    forecast = Forecast(store, data)
+    async_add_entities([
+        forecast,
+        SurplusSensor(forecast, "next_hour", "Surplus Next Hour", "W"),
+        SurplusSensor(forecast, "sunset", "Surplus Until Sunset", "W"),
+        GridTimeSensor(forecast),
+    ])
 
 
 class Forecast(SensorEntity):
@@ -388,3 +394,63 @@ class Forecast(SensorEntity):
         except Exception:
             _LOGGER.debug("New features failed", exc_info=True)
         self.publish("Running", forecast, x)
+
+
+class SurplusSensor(SensorEntity):
+    """Expose a surplus horizon as its own sensor."""
+    _attr_should_poll = False
+
+    def __init__(self, parent, key, name, unit):
+        self._parent = parent
+        self._key = key
+        self._attr_name = name
+        self._attr_unique_id = f"solar_sentinel_surplus_{key}"
+        self._attr_native_unit_of_measurement = unit
+        self._attr_icon = "mdi:solar-power"
+        self._attr_native_value = None
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
+        )
+        self._update()
+
+    async def _tick(self, _):
+        self._update()
+
+    def _update(self):
+        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        table = engine.get("surplus_table") or {}
+        val = table.get(self._key)
+        if val != self._attr_native_value:
+            self._attr_native_value = val
+            self.async_write_ha_state()
+
+
+class GridTimeSensor(SensorEntity):
+    """Minutes until grid is expected."""
+    _attr_should_poll = False
+    _attr_name = "Time Until Grid"
+    _attr_unique_id = "solar_sentinel_time_until_grid"
+    _attr_native_unit_of_measurement = "min"
+    _attr_icon = "mdi:timer-outline"
+
+    def __init__(self, parent):
+        self._parent = parent
+        self._attr_native_value = None
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
+        )
+
+    async def _tick(self, _):
+        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        result = engine.get("result") or {}
+        expected = result.get("expected") or {}
+        val = expected.get("grid")
+        if val != self._attr_native_value:
+            self._attr_native_value = val
+            self.async_write_ha_state()

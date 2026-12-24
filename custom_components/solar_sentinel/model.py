@@ -702,3 +702,22 @@ def recommended_actions(x, c, p):
     if not actions:
         actions.append("System balanced")
     return {"actions": actions}
+
+
+def can_run(x, c, p, watts, minutes):
+    """Check if a load of `watts` for `minutes` keeps the morning target.
+    Returns {ok, morning_soc, message}.
+    """
+    try:
+        pred = calculate(x, c, p, extra=watts, extra_min=minutes)
+        ok = pred["expected"]["ok"]
+        morning = pred["expected"].get("low")
+        return {
+            "ok": ok,
+            "morning_soc": round(morning, 1) if morning is not None else None,
+            "watts": watts,
+            "minutes": minutes,
+            "message": "Yes" if ok else "No — would miss morning target",
+        }
+    except Exception as e:
+        return {"ok": False, "message": str(e), "watts": watts, "minutes": minutes}
