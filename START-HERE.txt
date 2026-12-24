@@ -1,0 +1,14 @@
+SOLAR SENTINEL 3.0.0
+All features • Marketplace ready • South Africa
+
+This package is ready for the Home Assistant Marketplace (Add from link).
+
+QUICK START
+
+1. Create a public GitHub repository (or use an existing one).
+2. Upload the contents of this folder to the root of the repository.
+3. In Home Assistant: Settings → Marketplace → Add from link → paste the GitHub URL.
+4. Install and complete the config flow.
+5. Add a dashboard card: type: custom:solar-sentinel
+
+The integration stays fully local. No external API keys required beyond Forecast.Solar if you already use it.

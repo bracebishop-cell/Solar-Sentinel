@@ -1,0 +1,10 @@
+configure:
+  fields:
+    entities:
+      required: true
+      selector:
+        object: {}
+    settings:
+      required: true
+      selector:
+        object: {}

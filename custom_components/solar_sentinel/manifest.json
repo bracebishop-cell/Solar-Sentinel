@@ -1,0 +1,13 @@
+{
+  "domain": "solar_sentinel",
+  "name": "Solar Sentinel",
+  "version": "3.0.0",
+  "config_flow": true,
+  "single_config_entry": true,
+  "documentation": "https://github.com/solar-sentinel/home-assistant",
+  "issue_tracker": "https://github.com/solar-sentinel/home-assistant/issues",
+  "iot_class": "local_polling",
+  "dependencies": ["recorder", "sun"],
+  "codeowners": ["@solar-sentinel"],
+  "requirements": []
+}
