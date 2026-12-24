@@ -1,7 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
-  <rect width="240" height="240" rx="48" fill="#1a1a2e"/>
-  <g transform="translate(60,55) scale(2.8)">
-    <path d="M3 23H39M8 29H34M15 35H27M21 2V6M6 8L9 11M36 8L33 11" stroke="#ff5357" stroke-width="3.3" stroke-linecap="round" fill="none"/>
-    <path d="M8 20a13 13 0 0 1 26 0Z" fill="#ff5357"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <g fill="#f5d76e">
+    <path d="M73 80a55 55 0 0 1 110 0v50H73z"/>
+    <rect x="122" y="45" width="12" height="25" rx="3"/>
+    <line x1="80" y1="75" x2="98" y2="90" stroke="#f5d76e" stroke-width="10" stroke-linecap="round"/>
+    <line x1="176" y1="75" x2="158" y2="90" stroke="#f5d76e" stroke-width="10" stroke-linecap="round"/>
+    <rect x="58" y="155" width="140" height="13" rx="4"/>
+    <rect x="78" y="178" width="100" height="10" rx="3"/>
+    <rect x="103" y="198" width="50" height="10" rx="3"/>
   </g>
 </svg>
