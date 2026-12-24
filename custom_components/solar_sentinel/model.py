@@ -275,7 +275,7 @@ def filtered(samples, minute, raw):
     return recent + [(minute, raw)], steady
 
 
-def calculate(x, c, p):
+def calculate(x, c, p, extra=0, extra_min=0):
     start = x["minute"] + (1440 if x["predawn"] else 0)
     sunset = x["sunset"]
     rise = x["sunrise"]
@@ -354,6 +354,8 @@ def calculate(x, c, p):
         at_sunrise = b
         for i, (t, light, w, heat, ongoing, usual, reserve) in enumerate(slots):
             demand = ongoing if i < n else min(usual, cap)
+            if extra and i < extra_min:
+                demand += extra
             power = sun[i]
             if scenario and i >= 15:
                 demand = max(base, demand - scenario * p["spread"])
@@ -486,41 +488,6 @@ def scores(history):
     }
 
 
-def surplus_budget(x, c, p):
-    """Live surplus power available for different horizons without missing morning target."""
-    horizons = [30, 60, 120, 240, int(max(0, x["sunset"] - x["minute"]))]
-    results = []
-    for mins in horizons:
-        if mins <= 0:
-            results.append(0)
-            continue
-        # Binary search for max extra watts that still keeps morning target
-        lo, hi = 0, 8000
-        best = 0
-        exp_pv = expected_solar(x, p)
-        while hi - lo > 50:
-            mid = (lo + hi) // 2
-            # Simulate with extra load for the horizon
-            test = dict(x)
-            test["pv"] = exp_pv  # Use forecast solar, not curtailed live reading
-            test["raw"] = x["raw"] + mid
-            test["steady"] = x["steady"] + mid
-            pred = calculate(test, c, p)
-            if pred["expected"]["ok"]:
-                best = mid
-                lo = mid
-            else:
-                hi = mid
-        results.append(int(best // 10) * 10)
-    return {
-        "m30": results[0],
-        "h1": results[1],
-        "h2": results[2],
-        "h4": results[3],
-        "sunset": results[4],
-    }
-
-
 def detect_load(x, p, threshold=400):
     """Detect sustained additional load above trained profile."""
     hour = x["minute"] // 60 % 24
@@ -579,23 +546,25 @@ def expected_solar(x, p):
 
 
 def surplus_table(x, c, p):
-    """Watts available for different horizons."""
-    horizons = [("30m", 30), ("1h", 60), ("2h", 120), ("4h", 240), ("sunset", max(0, int(x.get("sunset", 0) - x.get("minute", 0))))]
+    """Watts available for different horizons. Extra load applies only within the window."""
+    horizons = [
+        ("30m", 30),
+        ("1h", 60),
+        ("2h", 120),
+        ("4h", 240),
+        ("sunset", max(0, int(x.get("sunset", 0) - x.get("minute", 0)))),
+    ]
     out = {}
+    cap = min(6000, c.get("inverter_limit", 5000))  # safe circuit limit
     for name, mins in horizons:
         if mins <= 0:
-            out[name] = 0
+            out[name] = None  # not 0 — missing/invalid
             continue
-        lo, hi, best = 0, 6000, 0
-        exp_pv = expected_solar(x, p)
+        lo, hi, best = 0, cap, 0
         while hi - lo > 100:
             mid = (lo + hi) // 2
-            test = dict(x)
-            test["pv"] = exp_pv  # Use forecast solar, not curtailed live reading
-            test["raw"] = x.get("raw", 0) + mid
-            test["steady"] = x.get("steady", 0) + mid
             try:
-                pred = calculate(test, c, p)
+                pred = calculate(x, c, p, extra=mid, extra_min=mins)
                 if pred["expected"]["ok"]:
                     best = mid
                     lo = mid
@@ -603,8 +572,9 @@ def surplus_table(x, c, p):
                     hi = mid
             except Exception:
                 break
-        out[name] = int(best // 50) * 50
+        out[name] = int(best // 50) * 50 if best > 0 else None
     return out
+
 
 
 def load_banner(x, p):

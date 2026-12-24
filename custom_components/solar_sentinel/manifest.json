@@ -1,13 +1,20 @@
 {
   "domain": "solar_sentinel",
   "name": "Solar Sentinel",
-  "version": "3.5.0",
+  "version": "3.5.1",
   "config_flow": true,
   "single_config_entry": true,
   "documentation": "https://github.com/bracebishop-cell/Solar-Sentinel",
   "issue_tracker": "https://github.com/bracebishop-cell/Solar-Sentinel/issues",
   "iot_class": "local_polling",
-  "dependencies": ["recorder", "sun"],
-  "codeowners": ["@solar-sentinel"],
+  "dependencies": [
+    "recorder",
+    "sun",
+    "frontend",
+    "http"
+  ],
+  "codeowners": [
+    "@bracebishop-cell"
+  ],
   "requirements": []
 }

@@ -25,7 +25,6 @@ from .model import (
     tomorrow_outlook,
     offgrid_score,
     battery_health_est,
-    surplus_budget,
     detect_load,
     solar_waste,
     battery_health,
@@ -125,7 +124,7 @@ def inputs(hass, ids, now, baseline):
     soc = num("soc", "%")
     load = num("load")
     heater = num("heater")
-    must(valid(soc) and 0 <= soc <= 100, "Battery level")
+    must(valid(soc) and 0 <= soc <= 100 and fresh("soc", 10), "Battery level")
     must(valid(load) and 0 <= load <= 50000 and fresh("load", 10), "Household load")
     must(valid(heater) and 0 <= heater <= min(15000, load + 500), "Geyser power")
     rise = event("rise", "next_rising")
@@ -363,7 +362,6 @@ class Forecast(SensorEntity):
         track(self.data, minute, x["soc"], x["grid"], forecast["expected"])
         # New v3 features
         try:
-            self.data["surplus"] = surplus_budget(x, self.settings, self.data["profile"])
             self.data["load_detect"] = detect_load(x, self.data["profile"])
             self.data["waste"] = solar_waste(x, self.data["profile"], self.settings)
             self.data["health"] = battery_health(self.data, self.settings.get("capacity", 20.48))
@@ -373,7 +371,9 @@ class Forecast(SensorEntity):
         # A missed pending minute on restart invalidates that comparison.
         self.store.async_delay_save(lambda: self.data, 15)
         try:
-            self.data["surplus_table"] = surplus_table(x, self.settings, self.data.get("profile", {}))
+            self.data["surplus_table"] = await self.hass.async_add_executor_job(
+                surplus_table, x, self.settings, self.data.get("profile", {})
+            )
             self.data["load_banner"] = load_banner(x, self.data.get("profile", {}))
             self.data["waste"] = solar_waste_est(x, self.data.get("profile", {}), self.settings)
             self.data["tomorrow"] = tomorrow_outlook(x, self.data.get("profile", {}), self.settings)
