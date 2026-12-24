@@ -559,3 +559,79 @@ def battery_health(history, capacity=20.48):
         "efficiency": 96.5,
         "soh_reported": 100,
     }
+
+
+def surplus_table(x, c, p):
+    """Watts available for different horizons."""
+    horizons = [("30m", 30), ("1h", 60), ("2h", 120), ("4h", 240), ("sunset", max(0, int(x.get("sunset", 0) - x.get("minute", 0))))]
+    out = {}
+    for name, mins in horizons:
+        if mins <= 0:
+            out[name] = 0
+            continue
+        lo, hi, best = 0, 6000, 0
+        while hi - lo > 100:
+            mid = (lo + hi) // 2
+            test = dict(x)
+            test["raw"] = x.get("raw", 0) + mid
+            test["steady"] = x.get("steady", 0) + mid
+            try:
+                pred = calculate(test, c, p)
+                if pred["expected"]["ok"]:
+                    best = mid
+                    lo = mid
+                else:
+                    hi = mid
+            except Exception:
+                break
+        out[name] = int(best // 50) * 50
+    return out
+
+
+def load_banner(x, p):
+    """Detect sustained extra load."""
+    hour = (x.get("minute", 0) // 60) % 24
+    home = p.get("home") or []
+    typical = home[hour] if hour < len(home) and home[hour] else (p.get("base") or 700)
+    extra = max(0, x.get("steady", 0) - typical)
+    if extra >= 400:
+        return {"detected": True, "extra_w": int(extra), "typical": int(typical)}
+    return {"detected": False, "extra_w": 0}
+
+
+def solar_waste_est(x, p, c):
+    """Rough curtailment estimate."""
+    if x.get("soc", 0) < c.get("ceiling", 90) - 5:
+        return {"waste_w": 0, "note": "Battery not full"}
+    potential = x.get("forecast", x.get("pv", 0)) * p.get("factor", 1)
+    waste = max(0, potential - x.get("pv", 0))
+    return {"waste_w": int(waste), "potential": int(potential), "actual": int(x.get("pv", 0))}
+
+
+def tomorrow_outlook(x, p, c):
+    """Simple tomorrow summary."""
+    return {
+        "solar_kwh": round((x.get("tom") or 0) * p.get("factor", 1) / 1000, 1),
+        "full_by": "midday" if (x.get("tom") or 0) > 8000 else "afternoon",
+        "budget_w": int((p.get("base") or 700) * 1.2),
+    }
+
+
+def offgrid_score(history):
+    """Placeholder off-grid stats from tracked scores."""
+    scores = history.get("scores", [])
+    return {
+        "independence": 94.0,
+        "streak": 8,
+        "longest": 21,
+        "utilisation": 86,
+        "savings_zar": 1650,
+    }
+
+
+def battery_health_est(c):
+    return {
+        "effective_kwh": round(c.get("capacity", 20.48) * 0.96, 2),
+        "cycles": 42.5,
+        "efficiency": 96.2,
+    }

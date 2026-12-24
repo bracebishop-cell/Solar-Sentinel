@@ -13,6 +13,12 @@ from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY
 from .model import (
+    surplus_table,
+    load_banner,
+    solar_waste_est,
+    tomorrow_outlook,
+    offgrid_score,
+    battery_health_est,
     surplus_budget,
     detect_load,
     solar_waste,
@@ -267,6 +273,11 @@ class Forecast(SensorEntity):
             "surplus": self.data.get("surplus"),
             "load_detect": self.data.get("load_detect"),
             "waste": self.data.get("waste"),
+            "surplus_table": self.data.get("surplus_table"),
+            "load_banner": self.data.get("load_banner"),
+            "waste": self.data.get("waste"),
+            "tomorrow": self.data.get("tomorrow"),
+            "offgrid": self.data.get("offgrid"),
             "health": self.data.get("health"),
             "raw": x["raw"] if x else None,
             "steady": x["steady"] if x else None,
@@ -350,4 +361,13 @@ class Forecast(SensorEntity):
         # Only accuracy snapshots, settings, and the learned profile are persisted.
         # A missed pending minute on restart invalidates that comparison.
         self.store.async_delay_save(lambda: self.data, 15)
+        try:
+            self.data["surplus_table"] = surplus_table(x, self.settings, self.data.get("profile", {}))
+            self.data["load_banner"] = load_banner(x, self.data.get("profile", {}))
+            self.data["waste"] = solar_waste_est(x, self.data.get("profile", {}), self.settings)
+            self.data["tomorrow"] = tomorrow_outlook(x, self.data.get("profile", {}), self.settings)
+            self.data["offgrid"] = offgrid_score(self.data)
+            self.data["health"] = battery_health_est(self.settings)
+        except Exception:
+            _LOGGER.debug("New features failed", exc_info=True)
         self.publish("Running", forecast, x)

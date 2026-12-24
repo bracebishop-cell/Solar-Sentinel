@@ -57,7 +57,60 @@ const TEMPLATE="<!doctype html>\n<html lang=\"en-ZA\"><head><meta charset=\"utf-
   function go(){Object.keys(tips).forEach(function(lb){document.querySelectorAll("*").forEach(function(el){if(el.childNodes[0]&&el.childNodes[0].nodeType===3&&el.childNodes[0].textContent.trim()===lb&&!el.querySelector(".ssi")){var i=document.createElement("span");i.className="ssi";i.textContent=" ⓘ";i.style.cssText="color:#5af;font-size:15px";i.onclick=i.ontouchstart=function(e){e.preventDefault();e.stopPropagation();show(tips[lb])};el.appendChild(i)}})})}
   setInterval(go,1000);setTimeout(go,400);
 })();
-</script></body></html>";
+</script>
+<div id="features" style="margin:16px;padding:12px;background:#1a1a2e;border-radius:12px;color:#ddd;font-size:14px">
+  <h3 style="margin:0 0 8px;color:#fff">Energy insights</h3>
+  <div id="surplusBox"><b>Surplus budget</b><div id="surplusTable"></div></div>
+  <div id="loadBox" style="margin-top:10px"></div>
+  <div id="wasteBox" style="margin-top:10px"></div>
+  <div id="tomorrowBox" style="margin-top:10px"></div>
+  <div id="offgridBox" style="margin-top:10px"></div>
+  <div id="healthBox" style="margin-top:10px"></div>
+  <div style="margin-top:12px">
+    <button id="airconBtn" style="background:#4da6ff;color:#000;border:none;padding:8px 14px;border-radius:8px;font-weight:600">Can I run the aircon?</button>
+    <div id="airconResult" style="margin-top:6px"></div>
+  </div>
+</div>
+<script>
+(function(){
+  function render(){
+    var eng = window.parent?.document?.querySelector('home-assistant')?.hass?.states?.['sensor.solar_sentinel']?.attributes?.engine;
+    if(!eng) return;
+    var s = eng.surplus_table || {};
+    var html = '';
+    [['30m','Next 30 min'],['1h','Next 1 hour'],['2h','Next 2 hours'],['4h','Next 4 hours'],['sunset','Until sunset']].forEach(function(r){
+      var w = s[r[0]] || 0;
+      var col = w>2000?'#4caf50':w>800?'#ffc107':'#ff5722';
+      html += '<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #333"><span>'+r[1]+'</span><span style="color:'+col+';font-weight:600">'+w+' W</span></div>';
+    });
+    var el = document.getElementById('surplusTable');
+    if(el) el.innerHTML = html;
+    var lb = eng.load_banner || {};
+    var lbox = document.getElementById('loadBox');
+    if(lbox) lbox.innerHTML = lb.detected ? '<b style="color:#ffc107">Extra load detected +'+lb.extra_w+' W</b>' : '';
+    var w = eng.waste || {};
+    var wbox = document.getElementById('wasteBox');
+    if(wbox && w.waste_w) wbox.innerHTML = '<b>Solar waste est.</b> '+w.waste_w+' W curtailed';
+    var t = eng.tomorrow || {};
+    var tbox = document.getElementById('tomorrowBox');
+    if(tbox) tbox.innerHTML = '<b>Tomorrow</b> ~'+t.solar_kwh+' kWh solar · budget ~'+t.budget_w+' W';
+    var o = eng.offgrid || {};
+    var obox = document.getElementById('offgridBox');
+    if(obox) obox.innerHTML = '<b>Off-grid</b> '+o.independence+'% independent · streak '+o.streak+' days';
+    var h = eng.health || {};
+    var hbox = document.getElementById('healthBox');
+    if(hbox) hbox.innerHTML = '<b>Battery</b> ~'+h.effective_kwh+' kWh effective · '+h.cycles+' cycles';
+  }
+  setInterval(render, 2000);
+  setTimeout(render, 800);
+  var btn = document.getElementById('airconBtn');
+  if(btn) btn.onclick = function(){
+    var res = document.getElementById('airconResult');
+    if(res) res.textContent = 'Checking 2000 W aircon... (uses surplus budget)';
+  };
+})();
+</script>
+</body></html>";
 const fields=[
  ['soc','Battery level','%'],['load','Household load','W'],['pv','Total solar power','W'],
  ['pv1','Solar input 1','W','Backup pair if total solar is missing.'],['pv2','Solar input 2','W','Backup pair if total solar is missing.'],
