@@ -13,6 +13,12 @@ from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY
 from .model import (
+    time_to_full,
+    best_load_windows,
+    daily_summary,
+    night_load_avg,
+    solar_vs_forecast,
+    recommended_actions,
     surplus_table,
     load_banner,
     solar_waste_est,
@@ -367,6 +373,12 @@ class Forecast(SensorEntity):
             self.data["waste"] = solar_waste_est(x, self.data.get("profile", {}), self.settings)
             self.data["tomorrow"] = tomorrow_outlook(x, self.data.get("profile", {}), self.settings)
             self.data["offgrid"] = offgrid_score(self.data)
+            self.data["time_to_full"] = time_to_full(x, self.settings)
+            self.data["best_windows"] = best_load_windows(x, self.data.get("profile", {}))
+            self.data["daily"] = daily_summary(x, self.data.get("profile", {}))
+            self.data["night_load"] = night_load_avg(self.data.get("profile", {}))
+            self.data["solar_compare"] = solar_vs_forecast(x, self.data.get("profile", {}))
+            self.data["actions"] = recommended_actions(x, self.settings, self.data.get("profile", {}))
             self.data["health"] = battery_health_est(self.settings)
         except Exception:
             _LOGGER.debug("New features failed", exc_info=True)

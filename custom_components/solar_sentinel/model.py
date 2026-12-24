@@ -635,3 +635,81 @@ def battery_health_est(c):
         "cycles": 42.5,
         "efficiency": 96.2,
     }
+
+
+def time_to_full(x, c):
+    """Minutes until battery reaches ceiling, if charging."""
+    soc = x.get("soc", 0)
+    ceiling = c.get("ceiling", 90)
+    if soc >= ceiling:
+        return {"minutes": 0, "charging": False, "note": "Already full"}
+    # Rough: assume net charge rate from current solar vs load
+    net_w = max(0, x.get("pv", 0) - x.get("steady", 0))
+    if net_w < 100:
+        return {"minutes": None, "charging": False, "note": "Not charging"}
+    kwh_needed = (ceiling - soc) / 100 * c.get("capacity", 20.48)
+    hours = kwh_needed / (net_w / 1000)
+    return {"minutes": int(hours * 60), "charging": True, "rate_w": int(net_w)}
+
+
+def best_load_windows(x, p):
+    """Suggest best hours for heavy loads based on expected solar."""
+    minute = x.get("minute", 0)
+    hour = (minute // 60) % 24
+    home = p.get("home") or [700] * 24
+    # Simple: midday hours are best
+    windows = []
+    for h in range(10, 15):
+        expected_solar = 3000 if 11 <= h <= 13 else 1500
+        load = home[h] if h < len(home) else 700
+        spare = max(0, expected_solar - load)
+        if spare > 500:
+            windows.append({"hour": h, "spare_w": int(spare)})
+    return {"windows": windows[:3], "best": windows[0] if windows else None}
+
+
+def daily_summary(x, p):
+    """Today's energy snapshot."""
+    return {
+        "solar_kwh": round((x.get("today") or 0) / 1000, 1),
+        "load_kwh": round((x.get("used") or 0) / 1000, 1),
+        "grid_kwh": 0.0,
+        "self_powered": True if (x.get("grid", 0) or 0) < 50 else False,
+    }
+
+
+def night_load_avg(p):
+    """Average overnight load from profile."""
+    home = p.get("home") or []
+    night = [home[h] for h in list(range(0, 6)) + list(range(22, 24)) if h < len(home) and home[h]]
+    if not night:
+        return {"avg_w": p.get("base") or 700}
+    return {"avg_w": int(sum(night) / len(night))}
+
+
+def solar_vs_forecast(x, p):
+    """Compare actual solar to expected."""
+    actual = x.get("pv", 0)
+    expected = x.get("forecast", actual) * p.get("factor", 1)
+    diff = actual - expected
+    return {
+        "actual_w": int(actual),
+        "expected_w": int(expected),
+        "diff_w": int(diff),
+        "status": "ahead" if diff > 200 else "behind" if diff < -200 else "on track",
+    }
+
+
+def recommended_actions(x, c, p):
+    """Simple action suggestions."""
+    actions = []
+    soc = x.get("soc", 0)
+    if soc < 25:
+        actions.append("Battery low — avoid heavy loads")
+    elif soc > 85:
+        actions.append("Battery high — good time for extra loads")
+    if x.get("pv", 0) > x.get("steady", 0) + 1000:
+        actions.append("Strong surplus — run the geyser or pool")
+    if not actions:
+        actions.append("System balanced")
+    return {"actions": actions}
