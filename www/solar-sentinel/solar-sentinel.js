@@ -1171,3 +1171,45 @@ addTips();\n
   setInterval(addIcons, 1200);
   addIcons();
 })();
+\n
+(function(){
+  const tips = {
+    'Predicted low': 'Lowest battery % expected before sunrise',
+    'Morning target': 'Battery level you want by morning',
+    'Spare power': 'Extra power available without missing morning target',
+    'Solar now': 'Current solar production',
+    'Home use': 'Power your house is using now',
+    'Grid': 'Power imported from the grid',
+    'Geyser': 'Hot water heater power',
+    'Battery': 'Current battery charge'
+  };
+  function showTip(msg){
+    let box = document.getElementById('ss-tip');
+    if(!box){
+      box = document.createElement('div');
+      box.id = 'ss-tip';
+      box.style.cssText = 'position:fixed;bottom:60px;left:10px;right:10px;background:#1a1a2e;color:#fff;padding:14px;border-radius:12px;font-size:15px;z-index:999999;text-align:center;border:1px solid #444';
+      document.body.appendChild(box);
+    }
+    box.textContent = msg;
+    box.style.display = 'block';
+    clearTimeout(window._ssTip);
+    window._ssTip = setTimeout(()=>box.style.display='none', 3000);
+  }
+  function add(){
+    Object.keys(tips).forEach(label=>{
+      document.querySelectorAll('*').forEach(el=>{
+        if(el.children.length===0 && el.textContent.trim()===label && !el.nextElementSibling?.classList?.contains('ss-i')){
+          const i = document.createElement('span');
+          i.className = 'ss-i';
+          i.innerHTML = ' ⓘ';
+          i.style.cssText = 'color:#4da6ff;font-weight:bold;font-size:16px;margin-left:4px;cursor:pointer;display:inline';
+          i.onclick = i.ontouchstart = e => { e.preventDefault(); e.stopPropagation(); showTip(tips[label]); };
+          el.parentNode.insertBefore(i, el.nextSibling);
+        }
+      });
+    });
+  }
+  setInterval(add, 1000);
+  setTimeout(add, 500);
+})();
