@@ -1062,3 +1062,32 @@ function addTips(){
 
 setInterval(addTips, 2000);
 addTips();
+\nfunction addTips(){
+  const tips={
+    'Predicted low':'Lowest battery percentage expected before sunrise',
+    'Morning target':'The battery level you want to have by morning',
+    'Spare power':'Extra power you can use right now without missing the morning target',
+    'Solar now':'Current power coming from your solar panels',
+    'Home use':'Power your house is using right now',
+    'Grid':'Power being imported from the grid',
+    'Geyser':'Power used by your hot water heater',
+    'Battery':'Current battery state of charge',
+    'Surplus':'How much extra power is available for the next period',
+    'Load detected':'A sustained increase in household power has been detected'
+  };
+  // Add a small info icon next to matching labels
+  document.querySelectorAll('strong, .label, h2, h3, small, .status').forEach(el=>{
+    const t=el.textContent.trim().split('\n')[0];
+    if(tips[t] && !el.querySelector('.info-tip')){
+      const i=document.createElement('span');
+      i.className='info-tip';
+      i.textContent=' ⓘ';
+      i.style.cssText='color:#7eb6ff;cursor:pointer;font-size:0.85em;margin-left:4px';
+      i.title=tips[t];
+      i.onclick=e=>{e.stopPropagation();alert(tips[t]);};
+      el.appendChild(i);
+    }
+  });
+}
+setInterval(addTips, 1500);
+addTips();
