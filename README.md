@@ -1,4 +1,4 @@
-# Solar Sentinel 4.1
+# Solar Sentinel 4.2
 
 A local Home Assistant battery forecast for South Africa. See when to reduce the current load, how much more solar power you can use and how much charge to expect the next morning. Solar Sentinel never operates your geyser, battery or inverter.
 
@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation. Select the main branch if the tagged release is older than 4.0.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.1.0** on the card. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v4.2.0** on the card. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -16,6 +16,18 @@ type: custom:solar-sentinel
 ```
 
 The manual installation alternative is to copy the entire `custom_components/solar_sentinel` directory into the Home Assistant config directory under `custom_components`, then restart. Use one installation method.
+
+## Morning load planning
+
+The Overview now estimates when to reduce household demand so the geyser can start and the battery can still cover the night. If running a heavy load delays the earliest start, the card also shows when to reduce to avoid that delay. A missed or late start is flagged even if battery charge looks good.
+
+The model follows the noon check and an upward crossing above 89% before 16:00. It plans for a full 90 minutes by 17:00, so 15:30 is the latest recommended start. A 45-minute manual run does not replace the daily automatic run. The forecast is recalculated each minute. Conditions can change.
+
+The engine projects the battery minute by minute. It tests each candidate load duration with the usual hourly household demand after the cutoff. It simulates the scheduled load only when eligible and checks grid use, the morning reserve and the inverter limit. An integer SOC sensor is projected to reach 90% for the above-89 trigger. A battery already high after a missed noon check needs another crossing. The spare power budgets and load checks apply the same start and finish limits.
+
+The breaker and two input booleans are optional read-only assignments. The default 3,000 W element reserves up to 4.5 kWh per full automatic cycle. Switch age estimates time left. Missing helper readings are flagged. A run flag alone cannot prove that water heated. Before sunrise the forecast stops at noon, so recheck the geyser window after sunrise.
+
+Solar Sentinel only reads these entities. It cannot start the geyser, confirm water temperature or guarantee daily heating. Neither supplied automation forces a start on a low-solar day. The existing single-mode schedule can skip its 17:00 trigger if the 90-minute delay is still running.
 
 ## Automatic solar selection
 

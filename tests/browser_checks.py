@@ -4,11 +4,12 @@ import asyncio
 import os
 from pathlib import Path
 
-from adapter_checks import fixtures, heavy_load
+from adapter_checks import fixtures, heavy_load, morning_load
 from playwright.sync_api import sync_playwright
 
 records = asyncio.run(fixtures())
 heavy = asyncio.run(heavy_load())
+morning = asyncio.run(morning_load())
 source = Path("custom_components/solar_sentinel/www/solar-sentinel.js").read_text()
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_BIN"))
@@ -226,6 +227,31 @@ with sync_playwright() as pw:
             pg.frame_locator("iframe").locator(".hero").screenshot(
                 path=f"/tmp/plan-{width}.png"
             )
+        assert not errors, errors
+        run("e=>{frameUpdate(e);nav('overview')}", morning)
+        pg.wait_for_timeout(200)
+        assert run(
+            "el('deadline').textContent==='09:23' && el('heatTitle').textContent.includes('13:15–14:45')"
+        )
+        assert run(
+            "el('heatAdvice').textContent.includes('12:47') && el('cycleCard').hidden"
+        )
+        assert run("d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth")
+        if os.getenv("SS_CAPTURE"):
+            pg.screenshot(path=f"/tmp/morning-{width}.png")
+            if width == 390:
+                pg.set_viewport_size({"width": 390, "height": 1350})
+                pg.wait_for_timeout(500)
+                pg.screenshot(path="/tmp/Solar-Sentinel-4.2.0-Morning.png")
+                pg.set_viewport_size({"width": 390, "height": 900})
+        run("nav('solar')")
+        assert run("el('ssWindows').hidden")
+        run("nav('settings')")
+        assert run("el('set-geyserWatts').value==='3000'")
+        run("el('entityButton').click()")
+        assert run(
+            "card.shadowRoot.querySelector('dialog').innerText.includes('switch.geyser_circuit_breaker')"
+        )
         assert not errors, errors
         ctx.close()
         print("Dashboard passed", width)

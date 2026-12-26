@@ -273,6 +273,11 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
  .solarScores small{display:block;margin-top:5px}
  #methodNote{color:#bac1cb}
  @media(max-width:540px){#solar .tiles,.solarScores{gap:8px}#solar .tile,.solarScores>div{padding:12px}#solar .tile .item{font-size:12px}#solar .tile .val{font-size:19px}}
+ #heatPlan{padding:13px 16px;background:#152620;border:1px solid #2b5146;border-radius:14px;margin-bottom:14px;line-height:1.45}
+ #heatPlan.warn{background:#302519;border-color:#64472c}
+ #heatPlan b{color:var(--mint);font-size:15px}
+ #heatPlan.warn b{color:#ffca82}
+ #heatPlan p{margin:5px 0 0;color:#ced5de;font-size:13px}
  </style></head>
 <body>
 <header><div class="wrap row">
@@ -291,7 +296,8 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <article class="card"><h2 id="previousTitle">Battery forecast</h2><p id="forecastNote"></p>
 <div class="chart" id="previousChart" tabindex="0" aria-label="Previous battery forecast, no longer live" hidden></div></article>
 </section><section id="overview">
-<div id="headroom" class="v4strip" aria-live="polite"></div><div class="grid overviewGrid">
+<div id="headroom" class="v4strip" aria-live="polite"></div><div id="heatPlan" hidden role="status"><b id="heatTitle"></b><p id="heatAdvice"></p></div>
+<div class="grid overviewGrid">
 <article class="card hero"><div class="scene"><canvas aria-hidden="true" id="sky"></canvas>
 <div class="eyebrow" id="command"></div><div class="number" id="deadline"></div><div class="hintline" id="reason"></div></div>
 <div class="plotarea">
@@ -319,7 +325,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
   <p class="ssNote" id="ssHorizonNote"></p>
 </div>
 <div class="tiles">
-<article class="card tile"><div class="item"><i data-i="shield"></i>Daily geyser cycle</div><div class="val" id="cycle"></div><p id="cycleNote"></p></article>
+<article class="card tile" id="cycleCard"><div class="item"><i data-i="shield"></i>Daily geyser cycle</div><div class="val" id="cycle"></div><p id="cycleNote"></p></article>
 <article class="card tile"><div class="item"><i data-i="rise"></i>Solar covers home use</div><div class="val" id="dawn"></div><p id="dawnNote"></p></article>
 </div>
 <div class="ssTwo" id="ssOutlookRow">
@@ -419,7 +425,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <article class="card inset fixed">
 <h2 class="item"><i data-i="shield"></i>Automatic inputs</h2>
 <p><b>Sunrise and sunset</b> come from Home Assistant’s Sun integration. Both times update automatically in SAST.</p>
-<p><b>Daily geyser use</b> stays in the forecast. Nothing here changes its schedule or controls your inverter.</p>
+<p><b>Daily geyser use</b> requires a noon check or a rise above 89% before 16:00. The plan aims for a start by 15:30. Manual runs use a separate 45-minute timer. Nothing here changes the schedule or controls your inverter.</p>
 </article>
 </div>
 </form>
@@ -436,7 +442,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <h3>Overnight learning</h3><p>After seven usable nights, a bounded adjustment to normal night demand accounts for repeated forecast errors. The current-load calculation stays independent.</p>
 <button class="action" id="done">Got it</button></dialog>
 
-<div id="ssVersion" style="position:absolute;top:44px;right:8px;font-size:10px;color:#999;background:#1a1a2e;padding:2px 5px;border-radius:4px;z-index:20">v4.1.0</div>
+<div id="ssVersion" style="position:absolute;top:44px;right:8px;font-size:10px;color:#999;background:#1a1a2e;padding:2px 5px;border-radius:4px;z-index:20">v4.2.0</div>
 <style>
 .ssi{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1.5px solid #aaa;color:#ddd;font-size:11px;font-weight:600;margin-left:5px;cursor:pointer;vertical-align:middle}
 #sstip{position:fixed;top:70px;left:12px;right:12px;background:#1a1a2e;color:#fff;padding:12px 14px;border-radius:10px;z-index:999999;font-size:14px;text-align:center;border:1px solid #444;display:none}
@@ -488,13 +494,17 @@ const fields=[
  ['pv1','Solar input 1','W','Backup pair if total solar is missing.'],['pv2','Solar input 2','W','Backup pair if total solar is missing.'],
  ['grid','Grid import','W','Positive for imported power.'],['signedGrid','Signed grid power','W','Backup for grid import. Negative for import.'],
  ['heater','Geyser power','W'],['energy','Geyser energy','Wh','Use the cumulative energy meter.'],
+ ['breaker','Geyser breaker','flag'],['autoRun','Automatic geyser run','flag'],['ranToday','Scheduled run today','flag'],
  ['remaining','Solar left today','Wh'],['tomorrow','Solar tomorrow','Wh'],
  ['sun','Sun position','sun'],['rise','Next sunrise','date','Falls back to the Sun attributes.'],['set','Next sunset','date','Falls back to the Sun attributes.'],
  ['forecastPower','Forecast solar power now','W','Forecast.Solar prediction, separate from measured panel output.']
 ];
-function validId(k,id){return typeof id==='string'&&(k==='sun'?/^sun\.[a-z0-9_]+$/:/^sensor\.[a-z0-9_]+$/).test(id)}
+function validId(k,id){
+ return typeof id==='string'&&/^[a-z_]+\.[a-z0-9_]+$/.test(id)&&id.split('.')[0]===entities[k].split('.')[0];
+}
 function matchUnit(s,kind){
  if(!s)return false;
+ if(kind==='flag')return ['on','off'].includes(s.state);
  if(kind==='sun')return ['above_horizon','below_horizon'].includes(s.state);
  if(kind==='date')return /^\d{4}-\d\d-\d\dT/.test(s.state)&&Number.isFinite(Date.parse(s.state));
  return number(s,kind)!==null;
@@ -554,7 +564,7 @@ function mappingUI(host){
   index=i;const [k,label,kind,detail]=fields[i];
   title.textContent=label;back.textContent='Back';bar.hidden=true;search.hidden=false;search.value='';
   desc.classList.remove('warn');
-  desc.textContent=({W:'Choose a power sensor in W or kW.',Wh:'Choose an energy sensor in Wh or kWh.','%':'Choose a percentage sensor.',sun:'Choose a Sun entity.',date:'Choose a timestamp sensor from Sun.'})[kind]+' '+(detail||'');
+  desc.textContent=({flag:'Choose the switch or helper used by the geyser schedule.',W:'Choose a power sensor in W or kW.',Wh:'Choose an energy sensor in Wh or kWh.','%':'Choose a percentage sensor.',sun:'Choose a Sun entity.',date:'Choose a timestamp sensor from Sun.'})[kind]+' '+(detail||'');
   const all=Object.keys(host.h?.states||{}).filter(id=>validId(k,id)&&matchUnit(host.h.states[id],kind)).sort();
   search.oninput=()=>{
    const q=search.value.trim().toLowerCase();
@@ -576,6 +586,7 @@ function mappingUI(host){
   area.focus();area.select();
  };
  get('.apply').onclick=async()=>{
+  if(draft.autoRun===draft.ranToday)return main('Choose different helpers for the active run and daily record.');
   if(draft.pv1===draft.pv2)return main('Solar inputs 1 and 2 must be different.');
   if(draft.rise===draft.set||draft.remaining===draft.tomorrow)return main('Assign different sensors for sunrise and sunset, and for today and tomorrow.');
   get('.apply').disabled=true;
@@ -863,6 +874,7 @@ const params=[
  ['dischargePct','Discharge efficiency','Share of stored energy that can power the house.',97.83,1,100,.01,'%','lossFields',false],
  ['pvPeak','Maximum solar power','Upper limit for forecast production.',12000,500,30000,1,'W','useFields',false],
  ['inverterLimit','Inverter limit','Total power available to the home.',12000,500,30000,1,'W','useFields',false],
+ ['geyserWatts','Geyser element','Power reserved for the full 90-minute automatic run. This setting only changes the forecast.',3000,500,15000,1,'W','useFields',false],
  ['chargeLimit','Maximum charge power','Set to 0 if no separate charging limit is known.',0,0,30000,1,'W','useFields',false]
 ];
 const defaults=Object.freeze({...Object.fromEntries(params.map(x=>[x[0],x[3]])),adaptive:true});
@@ -1010,7 +1022,7 @@ function engineStatus(){
  }
  $('engineText').textContent=revision==null?'Waiting for Home Assistant':'Home Assistant · '+e.training+' · revision '+revision;
  $('learnedHours').textContent=p?.home?p.home.filter(Number.isFinite).length+' of 24':'—';
- $('heatEstimate').textContent=live.engine.result?.heat?kwh(live.engine.result.heat.cycle/1000)+' · '+(p.heatDays>=3?p.heatDays+' days':'fallback'):'—';
+ $('heatEstimate').textContent=live.engine.result?.heat?kwh(live.engine.result.heat.cycle/1000)+' · 90 minutes':'—';
  $('steady').textContent=live.waiting?'—':wfmt(live.filtered)+(live.isSpike?' · smoothing':'')+' before heating';
 }
 
@@ -1109,9 +1121,13 @@ function meter(r){
 }
 function forecastWords(r,c=o){
  const at=r.reduce_in,next=wfmt(r.next_w);
+ if(r.heat.blocked)return {label:'Geyser status unclear',title:'Check breaker',note:'Verify the switch and timer in Home Assistant.'};
+ if(r.heat.scheduled&&!r.planned.geyser_ok)return {label:'Daily heating at risk',title:'Reduce now',note:'A full run by 17:00 is not assured. Check the automation.'};
+ if(r.heat.scheduled&&r.planned.overloaded)return {label:'Inverter limit at risk',title:'Reduce now',note:'Allow room for the geyser element.'};
  if(live.soc<=c.gridLevel)return {label:'Battery at threshold',title:live.grid>100?'Grid in use':'At '+pc(live.soc),note:live.grid==null?'Import reading unavailable':live.grid>100?'Importing '+wfmt(live.grid):'No significant grid import measured'};
  if(at==null)return {label:'Current load on track',title:'Through noon',note:dayText(2160)+' · Target '+c.goal+'%'};
  if(!r.planned.ok)return {label:'Morning target at risk',title:'Reduce now',note:'Even at '+next+' the low is '+pc(r.planned.low)};
+ if(r.heat.scheduled&&at>0)return {label:'Reduce load by',title:stamp(r.start+at),note:duration(at)+' left · then '+next+' excluding the geyser'};
  if(at===0)return {label:'Protect the '+c.goal+'% target',title:'Reduce now',note:'Aim for '+next+' outside heating'};
  return {label:'Reduce load by',title:stamp(r.start+at),note:duration(at)+' left · then '+next+' outside heating'};
 }
@@ -1124,7 +1140,7 @@ function drawFuture(id){
   const _exp=_s.soc.expected,_caut=Array.isArray(_s.soc.cautious)&&_s.soc.cautious.length===_n?_s.soc.cautious:_exp,_opt=Array.isArray(_s.soc.optimistic)&&_s.soc.optimistic.length===_n?_s.soc.optimistic:_exp;
   const r=live.engine.result,ok=r.expected.ok,lines=[{data:_exp,col:ok?mint:red,area:true,width:2.5}],marks=[];
   const axis=mins=>{const ts=_s.t[0]+mins*60,k=_s.t.findIndex(t=>t>=ts);return k<1?0:k-1+(ts-_s.t[k-1])/(_s.t[k]-_s.t[k-1])};
-  const hasPlan=r.reduce_in!=null;
+  const hasPlan=r.reduce_in!=null&&r.planned.ok;
   // The forecasts coincide before the reduction. Leave that part red,
   // then draw the plan from the exact split between compact samples.
   lines.push({data:_s.soc.typical,col:'#b496ff',dash:true,width:1.6});
@@ -1140,7 +1156,7 @@ function drawFuture(id){
   }
   if(r.expected.grid>0)marks.push([axis(r.expected.grid),o.gridLevel,red,stamp(r.start+r.expected.grid)]);
   plot(id,{times:_s.t,hlines:Math.abs(o.goal-o.gridLevel)>3?[[o.goal,'#c9a6ff','']]:[],band:[_caut,_opt],series:lines,labels:_labels,count:_n,yMax:100,ticks:[0,20,40,60,80,100].filter(v=>Math.abs(o.gridLevel-v)>9).concat(o.gridLevel).sort((a,b)=>a-b),unit:'%',threshold:o.gridLevel,marks,
-  tooltip:i=>'<b>'+clockAt(_s.t[i])+'</b><br>Current load · '+pc(_exp[i])+'<br>Usual night · '+pc(_s.soc.typical[i])+(r.reduce_in!=null?'<br>Plan · '+pc(_s.soc.planned[i]):'')+'<br>Range · '+pc(_caut[i])+' – '+pc(_opt[i])+'<br>Solar · '+wfmt(_s.pv_w[i])+' · Home · '+wfmt(_s.load_w[i]+_s.geyser_w[i])});
+  tooltip:i=>'<b>'+clockAt(_s.t[i])+'</b><br>Current load · '+pc(_exp[i])+'<br>Usual night · '+pc(_s.soc.typical[i])+(hasPlan?'<br>Plan · '+pc(_s.soc.planned[i]):'')+'<br>Range · '+pc(_caut[i])+' – '+pc(_opt[i])+'<br>Solar · '+wfmt(_s.pv_w[i])+' · Home · '+wfmt(_s.load_w[i]+_s.geyser_w[i])});
   $('planKey').hidden=!hasPlan;
   $('planKey').textContent='After reduction · low '+pc(r.planned.low);
   $('holdKey').style.setProperty('--key',ok?mint:red);
@@ -1148,6 +1164,43 @@ function drawFuture(id){
   ssGraphKeys();
  }
 
+}
+function renderHeat(r){
+ const h=r.heat,p=r.planned,box=$('heatPlan');
+ const missed=h.state==='No run recorded';
+ box.hidden=!h.scheduled&&!h.blocked&&!missed;
+ $('cycleCard').hidden=!box.hidden;
+ $('cycleCard').nextElementSibling.style.gridColumn=box.hidden?'':'1 / -1';
+ $('cycle').textContent=h.state;
+ $('cycleNote').textContent=h.running?(h.manual?'Manual timer':'Automatic timer')+' · about '+duration(h.activeMinutes)+' remaining':
+   h.state==='Before sunrise'?'The daily start check begins with the daylight forecast.':
+   h.unverified?'Based on the available readings.':'The daily run was registered. Water temperature is not measured.';
+ if(box.hidden)return;
+ let title,note;
+ if(h.blocked){
+   title='Check the geyser breaker';
+   note=h.state==='Late run'?'The automatic timer may run past 17:00. Verify shutoff.':h.expired?'The timer has elapsed but the breaker still appears on.':'The helpers do not confirm a successful run. Check the breaker and automation trace.';
+ }else if(missed){
+   title='Geyser start window closed';
+   note='No scheduled run confirmed before 16:00. Check today’s automation trace.';
+ }else if(!p.geyser_ok){
+   title='Daily geyser run at risk';
+   note=live.missingSun||live.engine.inputs.pv_known===false||r.source==='unavailable'?'Waiting for reliable solar data.':p.geyser_start!=null&&p.geyser_start>h.latest?'A '+stamp(p.geyser_start)+' start would run past 17:00.':'No reliable start by 15:30, even after reducing load.';
+   note+=' The schedule has no backup start.';
+ }else{
+   title='Geyser estimate · '+stamp(p.geyser_start)+'–'+stamp(p.geyser_end);
+   const early=h.ifReducedNow,cut=h.noDelayMinutes;
+   note=!p.ok?'Heating may fit, but the overnight target or inverter limit is at risk.':
+    cut!=null&&p.geyser_start>early?'For the earliest start at '+stamp(early)+', reduce '+(cut?'by '+stamp(r.start+cut):'now')+'.':
+    'A 90-minute cycle fits before 17:00.';
+   if(h.atCurrentLoad==null)note+=' Without a reduction the geyser may not start.';
+   else if(h.atCurrentLoad>h.latest)note+=' Keeping this load would delay heating past 15:30.';
+ }
+ if(h.manual)note='Manual timer active. '+note;
+ if(h.unverified)note+=' Some breaker or helper readings are missing.';
+ box.classList.toggle('warn',h.blocked||missed||!p.ok||h.unverified||h.atCurrentLoad==null||h.atCurrentLoad>h.latest);
+ $('heatTitle').textContent=title;
+ $('heatAdvice').textContent=note;
 }
 function renderDay(){
  const r=live.engine.result,keep=r.expected,plan=r.planned,words=forecastWords(r);
@@ -1169,8 +1222,7 @@ function renderDay(){
  $('nightLow').textContent=pc(plan.low);$('nightLow').style.color=plan.ok?mint:gold;
  $('lowNote').textContent='At '+stamp(plan.when);
  $('lowLabel').textContent=r.reduce_in==null?'Lowest charge':'Low with plan';
- $('cycle').textContent=r.heat.state;
- $('cycleNote').textContent=(live.engine.inputs.heater_known?'Now '+wfmt(live.heater)+' · ':'')+(r.heat.uncertain?'Up to '+kwh(r.heat.remaining/1000)+' may still be needed. ':r.heat.remaining?kwh(r.heat.remaining/1000)+' remaining. ':'')+'Schedule unchanged.';
+ renderHeat(r);
  $('dawn').textContent=plan.dawn==null?'After noon':stamp(plan.dawn);
  $('dawnNote').textContent=plan.dawn==null?'No 15 minutes of cover before noon.':'Solar meets planned demand for 15 minutes.';
  $('footnote').textContent='Without grid help through noon on '+dayText(2160)+' · Base load '+wfmt(o.base);
@@ -1330,7 +1382,7 @@ function ssShape(){
 function ssSolar(){
  const box=$('ssWindows');if(!box)return;
  try{
-  if(!ssOn('show_windows')){box.hidden=true;return}
+  if(live.engine.result.heat.scheduled||live.engine.result.heat.blocked||!ssOn('show_windows')){box.hidden=true;return}
   const ws=live.engine.windows||[],chart=$('solarChart'),svg=chart.querySelector('svg');
   box.hidden=false;
   svg?.querySelectorAll('.ssWinShade').forEach(n=>n.remove());
@@ -1434,6 +1486,7 @@ const entities=Object.freeze({
  soc:inverter+'battery_state_of_charge', load:inverter+'p_load',
  pv:'sensor.total_solar_panel_power',pv1:inverter+'pv1_charger_power',pv2:inverter+'pv2_charger_power',
  grid:'sensor.grid_import_power',signedGrid:inverter+'p_grid',
+ breaker:'switch.geyser_circuit_breaker',autoRun:'input_boolean.input_boolean_geyser_auto_run',ranToday:'input_boolean.input_boolean_geyser_ran_today',
  heater:'sensor.geyser_circuit_breaker_power',energy:'sensor.geyser_circuit_breaker_energy',
  remaining:'sensor.energy_production_today_remaining',tomorrow:'sensor.energy_production_tomorrow',
  sun:'sun.sun',rise:'sensor.sun_next_rising',set:'sensor.sun_next_setting',forecastPower:'sensor.power_production_now'

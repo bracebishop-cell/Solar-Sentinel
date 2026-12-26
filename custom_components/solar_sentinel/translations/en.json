@@ -36,6 +36,9 @@
         "data": {
           "load": "Household power",
           "pv": "Total solar",
+          "breaker": "Geyser breaker",
+          "autoRun": "Geyser automatic run",
+          "ranToday": "Geyser ran today",
           "heater": "Geyser power",
           "energy": "Geyser energy",
           "grid": "Grid import",

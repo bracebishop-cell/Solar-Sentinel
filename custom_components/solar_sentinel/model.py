@@ -17,6 +17,9 @@ DEFAULT_IDS = {
     "signedGrid": INV + "p_grid",
     "heater": "sensor.geyser_circuit_breaker_power",
     "energy": "sensor.geyser_circuit_breaker_energy",
+    "breaker": "switch.geyser_circuit_breaker",
+    "autoRun": "input_boolean.input_boolean_geyser_auto_run",
+    "ranToday": "input_boolean.input_boolean_geyser_ran_today",
     "remaining": "sensor.energy_production_today_remaining",
     "tomorrow": "sensor.energy_production_tomorrow",
     "sun": "sun.sun",
@@ -38,8 +41,9 @@ DEFAULTS = {
     "chargeLimit": 0,
     "pvPeak": 12000,
     "inverterLimit": 12000,
+    "geyserWatts": 3000,
 }
-OPTIONAL_SETTINGS = {"pvPeak", "inverterLimit", "chargeLimit"}
+OPTIONAL_SETTINGS = {"geyserWatts", "pvPeak", "inverterLimit", "chargeLimit"}
 HOME = [
     918,
     834,
@@ -110,11 +114,12 @@ def validate(ids, c):
         raise ValueError("Unexpected settings")
     for k, v in ids.items():
         if not isinstance(v, str) or not re.fullmatch(
-            ("sun" if k == "sun" else "sensor") + r"\.[a-z0-9_]{1,240}", v
+            DEFAULT_IDS[k].split(".")[0] + r"\.[a-z0-9_]{1,240}", v
         ):
             raise ValueError("Invalid sensor")
     if (
-        ids["pv1"] == ids["pv2"]
+        ids["autoRun"] == ids["ranToday"]
+        or ids["pv1"] == ids["pv2"]
         or ids["load"] == ids["heater"]
         or ids["remaining"] == ids["tomorrow"]
         or ids["rise"] == ids["set"]
@@ -132,6 +137,7 @@ def validate(ids, c):
         "dischargePct": (1, 100),
         "chargeLimit": (0, 30000),
         "pvPeak": (500, 30000),
+        "geyserWatts": (500, 15000),
         "inverterLimit": (500, 30000),
     }.items():
         if k in OPTIONAL_SETTINGS and k not in c:
@@ -497,6 +503,90 @@ def heating(x, p):
     )
 
 
+# Read-only model of the smart breaker schedule, in local minutes.
+NOON, CLOSE, OFF = 720, 960, 1020
+AUTO_MIN, MANUAL_MIN = 90, 45
+LAST_START = OFF - AUTO_MIN
+
+
+def schedule(x, c, p):
+    """A manual timer does not satisfy the separate daily automatic run."""
+    info = heating(x, p)
+    start = x["minute"]
+    switch = x.get("breaker")
+    auto = x.get("autoRun")
+    ran = x.get("ranToday")
+    on = switch is True or x["heater"] > 300
+    manual = on and auto is False
+    active = on and not manual
+    # Old or unmapped installations can still use their daily energy estimate.
+    assumed = (
+        ran is None
+        and not manual
+        and info["state"] == "Complete"
+        and (start >= NOON or "ranToday" not in x)
+    )
+    done = (
+        ran is True or (active and auto is True) or assumed or x.get("autoSeen", False)
+    )
+    pending = not done and not x["predawn"] and start < CLOSE
+    watts = c.get("geyserWatts", 3000)
+    age = x.get("breakerAge", 0)
+    duration = MANUAL_MIN if manual else AUTO_MIN
+    remaining = max(0, duration - age) if on else 0
+    expired = on and not remaining
+    if expired:
+        # HA may have restarted during a delay. Do not assume the switch is off.
+        remaining = 1440 - start
+    power = max(watts, x["heater"]) if on else watts
+    if expired:
+        state = "Check breaker"
+    elif manual:
+        state = "Manual"
+    elif active:
+        state = "Auto running"
+    elif auto is True or (
+        ran is True and not x.get("autoSeen") and not (x.get("used") or 0)
+    ):
+        state = "Check run"
+    elif done:
+        state = "Run recorded"
+    elif x["predawn"]:
+        state = "Before sunrise"
+    else:
+        state = "Pending" if pending else "No run recorded"
+    unverified = any(x.get(k) is None for k in ("breaker", "autoRun", "ranToday"))
+    if (active and auto is None) or (switch is False and x["heater"] > 300):
+        state = "Check run"
+    if (
+        not expired
+        and auto is True
+        and active
+        and start + remaining > OFF
+        and not x["predawn"]
+    ):
+        state = "Late run"
+    info = dict(
+        state=state,
+        unverified=unverified,
+        scheduled=pending,
+        manual=manual,
+        running=on,
+        uncertain=(unverified and (pending or on or x.get("used") is None))
+        or expired
+        or state == "Check run",
+        cycle=watts * AUTO_MIN / 60,
+        remaining=(remaining * power + int(pending) * AUTO_MIN * watts) / 60,
+        activeMinutes=remaining,
+        power=power,
+        watts=watts,
+        expired=expired,
+        latest=LAST_START,
+        blocked=state in ("Check run", "Late run") or expired,
+    )
+    return info
+
+
 def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=None):
     """One minute timeline shared by the display, service and sustained-load search."""
     start = x["minute"] + 1440 * int(x["predawn"])
@@ -515,27 +605,34 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
     pv_cap = c.get("pvPeak", 12000)
     inverter = c.get("inverterLimit", 12000)
     charge_limit = c.get("chargeLimit") or float("inf")
-    heat = heating(x, p)
-    power = x["heater"] if heat["running"] else p["heaterW"]
+    heat = schedule(x, c, p)
+    pending = heat["scheduled"]
+    # The aircon may have just started. Do not smooth away the new load.
+    if pending:
+        held = max(held, x["raw"])
+    stop = start + heat["activeMinutes"]
     slots = []
-
-    def draw(t, start_at, energy, watts):
-        return (
-            min(watts, max(0, energy * 60 - (t - start_at) * watts))
-            if t >= start_at
-            else 0
-        )
-
     for t in range(start, 2160):
         i = t - start
         h = t // 60 % 24
-        if day and t >= 1440 + p["heatAt"]:
-            hot = possible = draw(t, 1440 + p["heatAt"], heat["cycle"], p["heaterW"])
-        else:
-            hot = draw(t, heat["at"], heat["expected"], power)
-            possible = draw(t, heat["at"], heat["remaining"], power)
+        hot = heat["power"] if t < stop else 0
+        possible = hot
+        if (
+            not pending
+            and heat["state"] == "No run recorded"
+            and x.get("used") is None
+            and day
+            and t < 1440
+        ):
+            possible = max(
+                hot, min(heat["watts"], max(0, heat["cycle"] * 60 - i * heat["watts"]))
+            )
         typical = home[h]
-        ongoing = x["raw"] if i < 2 else x["steady"] if i < 15 else max(held, typical)
+        ongoing = max(held, typical)
+        if i < 15:
+            ongoing = max(x["raw"], x["steady"]) if pending else x["steady"]
+        if i < 2:
+            ongoing = x["raw"]
         usual = min(ongoing, typical)
         normal = (
             ongoing
@@ -574,6 +671,18 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
         full = start if b >= ceiling else None
         morning_full = None
         overloaded = False
+        trigger = None
+        # A level already high after noon cannot retrigger until it drops first.
+        above = b > 89
+        whole_readings = float(x["soc"]).is_integer()
+        eligible = not heat["blocked"] and not (
+            pending
+            and (
+                x.get("sun_missing")
+                or x.get("pv_known") is False
+                or source == "unavailable"
+            )
+        )
         record = [] if label and trace is not None else None
         cover = 0
         dawn = None
@@ -586,18 +695,30 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
             if scenario and i >= 15:
                 demand = max(base, demand - scenario * p["spread"])
                 pv = min(pv_cap, pv * (1 + scenario * p["solarSpread"]))
-            if check or extra_min or scenario < 0:
+            if scenario < 0:
                 hot = possible
-            elif (
-                scenario > 0 and heat["uncertain"] and not heat["running"] and t < 1440
-            ):
-                hot = 0
+            if pending and trigger is None and t < CLOSE:
+                # Use 90% for projected whole-percent reports. A live fractional
+                # reading above 89 already satisfies the HA numeric condition.
+                high = b > 89 if (i == 0 or above or not whole_readings) else b >= 90
+                if (
+                    t >= NOON
+                    and (t == NOON or not above)
+                    and high
+                    and (not heat["running"] or t > stop)
+                ):
+                    trigger = t
+                above = high
+            if trigger is not None and t < trigger + AUTO_MIN:
+                hot = heat["watts"]
             if i < minutes:
                 demand += watts
-                if demand + hot > inverter:
-                    overloaded = True
-                    if check:
-                        return False
+            if demand + hot > inverter:
+                overloaded = True
+                if check:
+                    return False
+            if check and pending and t >= LAST_START and trigger is None:
+                return False
             net = pv - demand - hot - reserve
             before = b
             if net > 0:
@@ -634,8 +755,11 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
                 cover = cover + 1 if net >= 0 else 0
                 if cover >= 15:
                     dawn = t - 14
+        protected = eligible and (
+            not pending or (trigger is not None and trigger <= LAST_START)
+        )
         if check:
-            return True
+            return protected
         if record is not None:
             if isinstance(trace, dict):
                 trace[label] = record
@@ -643,7 +767,10 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
                 trace.extend(record)
         return dict(
             low=round(max(0, low), 2),
-            ok=grid is None and low >= goal and not overloaded,
+            ok=grid is None and low >= goal and not overloaded and protected,
+            geyser_ok=protected,
+            geyser_start=trigger,
+            geyser_end=trigger + AUTO_MIN if trigger is not None else None,
             grid=grid,
             one=round(max(0, one), 2),
             rise=round(max(0, at_sunrise), 2),
@@ -707,6 +834,30 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
     )
     if isinstance(trace, dict) and when is None:
         trace["planned"] = [v[1] for v in trace["expected"]]
+    if pending:
+        immediate = run(0)
+        heat["ifReducedNow"] = immediate["geyser_start"]
+        heat["atCurrentLoad"] = keep["geyser_start"]
+        heat["plannedStart"] = planned["geyser_start"]
+        heat["plannedEnd"] = planned["geyser_end"]
+        # Latest cut that preserves the start attainable by switching off now.
+        if planned["ok"] and immediate["ok"] and immediate["geyser_start"] is not None:
+            lo, hi = (
+                0,
+                min(
+                    when if when is not None else length,
+                    immediate["geyser_start"] - start,
+                )
+                + 1,
+            )
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                trial = run(mid)
+                if trial["ok"] and trial["geyser_start"] == immediate["geyser_start"]:
+                    lo = mid
+                else:
+                    hi = mid
+            heat["noDelayMinutes"] = lo
     return dict(
         expected=keep,
         cautious=run(length, -1, label="cautious"),
@@ -936,7 +1087,9 @@ def load_banner(x, p):
     """Detect sustained extra load."""
     hour = (x.get("minute", 0) // 60) % 24
     home = p.get("home") or []
-    typical = home[hour] if hour < len(home) and home[hour] else (p.get("base") or 700)
+    typical = (
+        home[hour] if hour < len(home) and home[hour] else (p.get("base") or HOME[hour])
+    )
     extra = max(0, x.get("steady", 0) - typical)
     if extra >= 400:
         return {"detected": True, "extra_w": int(extra), "typical": int(typical)}
@@ -1033,6 +1186,11 @@ def can_run(x, c, p, watts, minutes):
             **result,
             "message": "Requested duration extends beyond the noon forecast",
         }
+    if x["predawn"] and x["minute"] + minutes > x["sunrise"]:
+        return {
+            **result,
+            "message": "Recheck after sunrise for the daily geyser window",
+        }
     if x.get("sun_missing") or x.get("heating_unbounded") or x.get("pv_known") is False:
         return {**result, "message": "Insufficient history for a reliable load check"}
     pred = calculate(x, c, p, extra=watts, extra_min=int(minutes))["expected"]
@@ -1041,11 +1199,15 @@ def can_run(x, c, p, watts, minutes):
         if pred["ok"]
         else "Above inverter limit"
         if pred["overloaded"]
+        else "Daily geyser start or finish at risk"
+        if not pred["geyser_ok"]
         else "Morning target at risk"
     )
     return {
         **result,
         "ok": pred["ok"],
         "morning_soc": round(pred["low"], 1),
+        "geyser_start": pred["geyser_start"],
+        "geyser_end": pred["geyser_end"],
         "message": message,
     }

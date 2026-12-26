@@ -339,3 +339,47 @@ async def heavy_load():
         result["reduce_in"] > 0 and result["planned"]["low"] > result["expected"]["low"]
     )
     return s.last
+
+
+async def morning_load():
+    """Use the real adapter with pre-upgrade ids and the household's two timers."""
+    h = HA()
+    h.data = {}
+    Clock.clock = datetime(2026, 12, 27, 9, 0, tzinfo=m.ZONE)
+    h.sample()
+    old = {
+        k: v
+        for k, v in m.DEFAULT_IDS.items()
+        if k not in ("breaker", "autoRun", "ranToday")
+    }
+    profile = m.train({}, m.DEFAULT_IDS, m.DEFAULTS, Clock.clock)
+    s = m.Forecast(Store(), dict(ids=old, profile=profile, revision=2), {})
+    s.next_train = Clock.clock.timestamp() + 3600
+    s.hass = h
+    for k, state in dict(
+        soc=48,
+        load=3.561,
+        pv=2803,
+        remaining=20.884,
+        tomorrow=24.693,
+        rise="2026-12-28T02:53:00Z",
+        set="2026-12-27T16:53:00Z",
+    ).items():
+        h.states[s.ids[k]].state = str(state)
+    for k in ("breaker", "autoRun", "ranToday"):
+        h.states[s.ids[k]] = NS(state="off", attributes={}, last_changed=Clock.clock)
+    await s.tick()
+    assert s.last["status"] == "Running"
+    assert s.last["result"]["reduce_in"] == 23
+    assert s.last["result"]["heat"]["plannedStart"] == 795
+    saved = s.last
+    h.states[s.ids["breaker"]].state = "on"
+    h.states[s.ids["breaker"]].last_changed = Clock.clock - timedelta(minutes=20)
+    await s.tick()
+    assert s.last["result"]["heat"]["activeMinutes"] == 25
+    for k in ("autoRun", "ranToday"):
+        h.states[s.ids[k]].state = "on"
+    await s.tick()
+    assert s.last["result"]["heat"]["activeMinutes"] == 70
+    assert s.durable()["meter"]["autoSeen"]
+    return saved

@@ -1,4 +1,4 @@
-Solar Sentinel 4.1.0 for Home Assistant
+Solar Sentinel 4.2.0 for Home Assistant
 
 1. Install or update the integration with HACS. For manual installation copy the complete custom_components/solar_sentinel folder into /config/custom_components/.
 2. Restart Home Assistant. Add Solar Sentinel under Devices & services if this is a new installation.

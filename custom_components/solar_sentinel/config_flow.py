@@ -42,9 +42,7 @@ class OptionsFlowHandler(OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Required(k, default=v): selector.EntitySelector(
-                    selector.EntitySelectorConfig(
-                        domain="sun" if k == "sun" else "sensor"
-                    )
+                    selector.EntitySelectorConfig(domain=v.split(".")[0])
                 )
                 for k, v in engine.ids.items()
             }

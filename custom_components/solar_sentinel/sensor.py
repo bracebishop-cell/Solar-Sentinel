@@ -251,7 +251,20 @@ def inputs(hass, ids, now, baseline, cache=None):
             notes.append("Daily geyser energy estimated.")
     if sun_missing:
         fpow = None
+
+    def flag(k):
+        entity = get(k)
+        return {"on": True, "off": False}.get(entity.state) if entity else None
+
+    breaker = get("breaker")
+    changed = getattr(breaker, "last_changed", None)
     return {
+        "breaker": flag("breaker"),
+        "autoRun": flag("autoRun"),
+        "ranToday": flag("ranToday"),
+        "breakerAge": max(0, int((now - changed).total_seconds() // 60))
+        if changed and flag("breaker")
+        else 0,
         "meter_known": meter is not None,
         "pv_known": pv_known,
         "heater_known": heater_known,
@@ -337,7 +350,7 @@ class Forecast(SensorEntity):
         self.store = store
         self.data = data
         self._attr_device_info = device_info
-        self.ids = data.get("ids", DEFAULT_IDS)
+        self.ids = {**DEFAULT_IDS, **data.get("ids", {})}
         self.settings = {**DEFAULTS, **data.get("settings", {})}
         self.lock = asyncio.Lock()
         self.samples = []
@@ -423,7 +436,8 @@ class Forecast(SensorEntity):
                 return
             data = dict(ids=ids, settings=merged, revision=current + 1)
             if all(
-                ids[k] == self.ids[k] for k in ("heater", "energy")
+                ids[k] == self.ids[k]
+                for k in ("heater", "energy", "autoRun", "ranToday", "breaker")
             ) and self.data.get("meter"):
                 data["meter"] = self.data["meter"]
             if ids == self.ids:
@@ -630,7 +644,9 @@ class Forecast(SensorEntity):
             if previous is not None or increment:
                 x["used"] = (previous or 0) + increment
             x["meter_estimated"] = True
+        x["autoSeen"] = bool(meter.get("autoSeen") or (x["autoRun"] and x["breaker"]))
         self.data["meter"] = dict(
+            autoSeen=x["autoSeen"],
             date=now.date().isoformat(),
             used=x["used"],
             minute=minute,

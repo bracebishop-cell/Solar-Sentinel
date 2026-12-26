@@ -522,3 +522,103 @@ def test_selected_forecast_applies_once_across_views_and_budgets():
     assert not any(M.forecast_daylight_curve(zero, c, p)[0])
     assert M.tomorrow_outlook(dict(zero, rem_known=False), p, c, f)["remaining_kwh"] > 0
     assert M.tomorrow_outlook(dict(x, tom_known=False), p, c, f)["solar_kwh"] is None
+
+
+def morning(**updates):
+    x = make_x(
+        minute=540,
+        soc=48,
+        pv=2803,
+        raw=3561,
+        rem=20884,
+        tom=24693,
+        used=0,
+        sunrise=293,
+        sunset=1133,
+    )
+    x.update(
+        breaker=False, ranToday=False, autoRun=False, heater_known=True, pv_known=True
+    )
+    return dict(x, **updates)
+
+
+def test_0900_aircon_cutoff_and_earliest_start():
+    p = M.train({}, IDS, CFG, NOW)
+    for steady in (761, 3561):
+        trace = {}
+        result = M.calculate(morning(steady=steady), CFG, p, trace=trace)
+        assert result["reduce_in"] == 23
+        assert result["next_w"] == 761
+        assert result["heat"]["noDelayMinutes"] == 0
+        assert result["heat"]["ifReducedNow"] == 767
+        assert result["planned"]["ok"] and result["planned"]["low"] >= 25
+        assert (
+            result["planned"]["geyser_start"] == 795
+            and result["planned"]["geyser_end"] == 885
+        )
+        assert not result["expected"]["geyser_ok"]
+        assert not any(row[4] for row in trace["expected"])
+        assert trace["planned"][795 - 541] >= 90 and trace["planned"][795 - 540] < 90
+    sunny = M.calculate(morning(rem=28000), CFG, p)
+    assert sunny["heat"]["noDelayMinutes"] == 21
+    assert sunny["reduce_in"] == 173
+    assert sunny["heat"]["ifReducedNow"] == 720
+    assert sunny["planned"]["geyser_end"] <= 1020
+
+
+def test_noon_check_and_exactly_one_cycle():
+    p = M.train({}, IDS, CFG, NOW)
+    for soc in (89.5, 90):
+        tr = {}
+        r = M.calculate(
+            morning(minute=720, soc=soc, raw=750, steady=750), CFG, p, trace=tr
+        )
+        assert r["expected"]["geyser_start"] == 720
+        assert [row[0] for row in tr["expected"] if row[4]] == list(range(720, 810))
+        assert sum(row[4] for row in tr["expected"]) / 60 == 4500
+    # No new crossing if the missing noon check is followed by a steady high reading.
+    r = M.calculate(morning(minute=721, soc=90, raw=700, steady=700, pv=5000), CFG, p)
+    assert r["expected"]["geyser_start"] is None and not r["planned"]["ok"]
+    r = M.calculate(morning(minute=720, soc=89, raw=700, steady=700, pv=5000), CFG, p)
+    assert r["expected"]["geyser_start"] > 720
+
+
+def test_late_or_missing_start_cannot_approve_load_even_with_overnight_charge():
+    p = M.train({}, IDS, CFG, NOW)
+    c = dict(CFG, capacity=100, goal=21)
+    x = morning(soc=55, raw=800, steady=800, rem=12000)
+    r = M.calculate(x, c, p)
+    assert r["expected"]["low"] > c["goal"] and not r["expected"]["ok"]
+    assert r["reduce_in"] == 0 and not r["planned"]["geyser_ok"]
+    assert not any(M.surplus_table(x, c, p).values())
+    assert not M.can_run(x, c, p, 100, 15)["ok"]
+    for minute in (929, 930, 958, 959):
+        late = morning(minute=minute, soc=89.99, pv=5000, raw=700, steady=700, rem=9000)
+        # The current level already exceeds 89. No crossing.
+        assert M.calculate(late, c, p)["expected"]["geyser_start"] is None
+        late.update(soc=88.99)
+        e = M.calculate(late, c, p)["expected"]
+        assert e["geyser_start"] == (minute + 1 if minute < 959 else None)
+        assert e["geyser_ok"] == (minute == 929)
+    assert (
+        M.calculate(morning(minute=960), CFG, p)["heat"]["state"] == "No run recorded"
+    )
+
+
+def test_actual_helpers_manual_timer_and_reboot():
+    p = M.train({}, IDS, CFG, NOW)
+    x = morning(breaker=True, heater=3000, breakerAge=15, used=4500)
+    tr = {}
+    r = M.calculate(x, CFG, p, trace=tr)
+    assert r["heat"]["scheduled"] and r["heat"]["activeMinutes"] == 30
+    assert sum(row[4] for row in tr["expected"][:60]) / 60 == 1500
+    x.update(minute=750, ranToday=True, autoRun=True, breakerAge=30)
+    r = M.calculate(x, CFG, p, trace=tr)
+    assert not r["heat"]["scheduled"] and r["heat"]["activeMinutes"] == 60
+    assert sum(row[4] for row in tr["expected"]) / 60 == 3000
+    assert M.calculate(dict(x, breakerAge=91), CFG, p)["heat"]["blocked"]
+    assert M.calculate(dict(x, minute=1000), CFG, p)["heat"]["state"] == "Late run"
+    x.update(breaker=False, heater=0, autoRun=False, used=0)
+    assert M.calculate(x, CFG, p)["heat"]["state"] == "Check run"
+    x.update(autoSeen=True, ranToday=False, minute=1030)
+    assert M.calculate(x, CFG, p)["heat"]["state"] == "Run recorded"
