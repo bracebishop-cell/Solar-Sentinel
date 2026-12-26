@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation. Select the main branch if the tagged release is older than 4.0.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.0.1** on the card. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v4.0.2** on the card. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -22,7 +22,8 @@ The manual installation alternative is to copy the entire `custom_components/sol
 - The integration runs the only prediction model. The overview, accuracy page, solar charts, settings preview and load check use that model. A working v4 integration is required. Standalone card-only predictions have been retired.
 - Shared HA settings take precedence. Existing settings saved to the engine are retained. Old browser-only edits need to be entered once in HA. YAML `entities` are available as an explicit import via **Change assigned entities → Reset to card → Save to HA**. The integration Options form uses the same assignments. A stale draft from another device cannot overwrite newer settings.
 - Missing geyser power or energy never blocks the card. It keeps measured heating progress, accounts for partial cycles and uses recent observations when possible. With no trustworthy heating history or readings, load recommendations are withheld while the graph remains available. Daily heating is an estimate. Nothing changes its schedule.
-- The next rising and setting events determine daylight. The Sun state can lag at the horizon. Valid times are cached for up to 36 hours and rolled forward during brief outages. With no valid times the model excludes solar and waits for the integration to recover. Missing battery or household load readings still pause the forecast.
+- The next rising and setting events determine daylight. The Sun state can lag at the horizon. Valid times are cached for up to 36 hours and rolled forward during brief outages. With no valid times the model excludes solar and waits for the integration to recover. If battery level or household load is missing, all tabs stay open. Missing readings show a dash. Any previous graph is labelled historical and load advice returns automatically with a fresh forecast.
+- Before sunrise, Solar Sentinel can use the previous evening’s forecast for the current date until the provider updates. A new zero reading is valid. If no estimate is available, the forecast excludes solar.
 - The next-hour sensor reports zero if less than an hour remains before sunset. The overview shows a separate until-sunset value for the actual duration. Any extra watts offered must fit the total inverter power, battery top-up and overnight reserve. Set maximum charging power in watts if known. Zero leaves that separate cap disabled.
 - The graph shows the current load held, a usual-night scenario, the suggested reduction when needed, and a cautious to optimistic range. Threshold crossing is a prediction. Measured grid imports are shown separately. The curves simulate battery demand without grid support, so the inverter can hold a higher charge after switching to grid.
 

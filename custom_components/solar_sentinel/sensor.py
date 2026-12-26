@@ -203,7 +203,37 @@ def inputs(hass, ids, now, baseline, cache=None):
 
     def solar(k):
         n = num(k, "Wh")
-        return n if valid(n) and 0 <= n < 200000 and fresh(k, 1080) else 0
+        if not (valid(n) and 0 <= n < 200000 and fresh(k, 1080)):
+            return None, None
+        state = get(k)
+        reported = getattr(state, "last_reported", None) or state.last_updated
+        return n, reported.astimezone(ZONE).date()
+
+    # The provider can roll over later than midnight in South Africa.
+    # Keep tomorrow's forecast keyed by its actual target date. A new
+    # reading for today (including zero) always wins over an older estimate.
+    predawn = not daytime and now.date() == rise.date()
+    rem, rem_day = solar("remaining")
+    tom, tom_day = solar("tomorrow")
+    today = now.date()
+    outlook = cache.setdefault("outlook", {})
+    for key in list(outlook):
+        if key < today.isoformat():
+            del outlook[key]
+    if tom_day is not None and tom_day <= today:
+        target = (tom_day + timedelta(days=1)).isoformat()
+        if tom_day == today or target not in outlook:
+            outlook[target] = tom
+    if tom_day != today:
+        tom = None
+    if rem_day != today:
+        rem = None
+    if predawn and not sun_missing and rem is None:
+        rem = outlook.get(today.isoformat())
+        if rem is not None:
+            notes.append("Using last evening’s solar forecast until today’s update.")
+    if sun_missing:
+        rem = tom = None
 
     def clock(d):
         return d.hour * 60 + d.minute + d.second / 60
@@ -215,11 +245,9 @@ def inputs(hass, ids, now, baseline, cache=None):
     if used is None:
         if not heater_known:
             notes = [msg for msg in notes if not msg.startswith("Geyser power")]
-            notes.append(
-                "Geyser offline · using household load and any available history."
-            )
+            notes.append("Geyser readings unavailable · using household load.")
         else:
-            notes.append("Geyser meter unavailable · daily energy estimated.")
+            notes.append("Daily geyser energy estimated.")
     if sun_missing:
         fpow = None
     return {
@@ -238,11 +266,13 @@ def inputs(hass, ids, now, baseline, cache=None):
         "heater": heater,
         "used": used,
         "minute": now.hour * 60 + now.minute,
-        "predawn": not daytime and now.date() == rise.date(),
+        "predawn": predawn,
         "sunrise": clock(rise),
         "sunset": clock(sunset),
-        "rem": 0 if sun_missing else solar("remaining"),
-        "tom": 0 if sun_missing else solar("tomorrow"),
+        "rem": rem or 0,
+        "tom": tom or 0,
+        "rem_known": rem is not None,
+        "tom_known": tom is not None,
     }
 
 
@@ -599,14 +629,20 @@ class Forecast(SensorEntity):
         )
         if x["heating_unbounded"]:
             x["notes"].append("No heating history · extra load checks unavailable.")
-        if not x["tom"] and not x["predawn"]:
-            x["notes"].append("No solar assumed tomorrow.")
-        if not x["rem"] and (x["predawn"] or x["set_ts"] < x["rise_ts"]):
-            x["notes"].append(
-                "Solar remaining unknown · using current forecast power."
-                if x["fpow"] and not x["predawn"]
-                else "No remaining solar forecast."
-            )
+        if not x["sun_missing"]:
+            if not x["tom_known"] and not x["predawn"]:
+                x["notes"].append("No solar assumed tomorrow.")
+            if not x["rem_known"]:
+                if x["predawn"]:
+                    x["notes"].append(
+                        "Waiting for today’s forecast · solar excluded for now."
+                    )
+                elif x["set_ts"] < x["rise_ts"]:
+                    x["notes"].append(
+                        "Using current forecast power."
+                        if x["fpow"]
+                        else "Solar forecast unavailable."
+                    )
 
         night_data = {k: self.data[k] for k in ("revision", "nights") if k in self.data}
         if "overnight" in self.data:

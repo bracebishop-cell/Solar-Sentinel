@@ -56,10 +56,82 @@ with sync_playwright() as pw:
         run(
             """()=>{window.d=card.frame.contentDocument;window.el=k=>d.getElementById(k);window.nav=t=>d.querySelector('nav [data-view='+t+']').click()}"""
         )
+        # The dashboard must mount even before HA sends the first hass object.
+        assert run(
+            "!card.frame.hidden && !el('waiting').hidden && el('overview').hidden"
+        )
+        assert run(
+            "[...el('readings').querySelectorAll('b')].every(b=>b.textContent==='—')"
+        )
+        run("el('editWaiting').click()")
+        assert run("card.shadowRoot.querySelector('dialog').open")
+        run("card.shadowRoot.querySelector('dialog').close()")
+        for tab in ("solar", "accuracy", "settings", "overview"):
+            run("t=>nav(t)", tab)
+            assert run(
+                "d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth"
+            )
+            assert not errors, errors
+        run("e=>frameUpdate(e)", records[0])
+        for key in ("soc", "load"):
+            run(
+                """key=>{
+              h.states[engine.ids[key]]={state:'unavailable'};
+              h.states[engine.ids.pv]={state:'1.25',attributes:{unit_of_measurement:'kW'}};
+              h.states[engine.ids[key==='soc'?'load':'soc']]={state:'64',attributes:{unit_of_measurement:key==='soc'?'W':'%'}};
+              card.update();
+            }""",
+                key,
+            )
+            assert run(
+                "!el('waiting').hidden && el('overview').hidden && !!el('previousChart').querySelector('svg')"
+            )
+            assert run("el('readings').innerText.includes('1,250 W')")
+            assert run("!d.body.innerText.includes('Reduce load by')")
+            if key == "load" and os.getenv("SS_CAPTURE"):
+                pg.screenshot(path=f"/tmp/offline-{width}.png")
+            run(
+                """key=>{
+              delete h.states[engine.ids[key]];
+              card.update();
+              if(el('waiting').hidden)throw Error('Removed entity still shown as live');
+              frameUpdate({...engine,inputs:null,result:null,series:null,status:'Check Household load'});
+              nav('settings');
+            }""",
+                key,
+            )
+            assert run("!el('settings').hidden && !el('cfgChart').querySelector('svg')")
+            assert run("el('set-goal').value==='28'")
+            run("""()=>{
+              el('set-goal').value=29;delete h.states['sensor.solar_sentinel'];card.update();
+              h.states[engine.ids.soc]={state:'64',attributes:{unit_of_measurement:'%'}};
+              h.states[engine.ids.load]={state:'850',attributes:{unit_of_measurement:'W'}};
+            }""")
+            run("e=>frameUpdate(e)", records[0])
+            assert run("!el('settings').hidden && el('set-goal').value==='29'")
+            run("()=>{el('revert').click();nav('overview')}")
+            assert run("!el('overview').hidden && el('waiting').hidden")
+        for outage in (
+            "h.connected=false",
+            "h.states={}",
+            "Date.now=()=>engine.ts*1000+126000",
+            "h.states['sensor.solar_sentinel'].state='unavailable'",
+        ):
+            run("()=>{" + outage + ";card.update()}")
+            assert run("!el('waiting').hidden && !card.frame.hidden")
+            run(
+                """e=>{h.connected=true;
+              h.states[e.ids.soc]={state:'64',attributes:{unit_of_measurement:'%'}};
+              h.states[e.ids.load]={state:'850',attributes:{unit_of_measurement:'W'}};
+              frameUpdate(e)}""",
+                records[0],
+            )
+            assert run("!el('overview').hidden && el('waiting').hidden")
+        assert not errors, errors
         for i, e in enumerate(records[:-1]):
             run("e=>frameUpdate(e)", e)
             pg.wait_for_timeout(50)
-            assert not run("card.frame.hidden"), run("card.box.innerText")
+            assert not run("card.frame.hidden"), run("d.body.innerText")
             assert run("el('future').querySelector('svg')!==null")
             assert run("el('sky').dataset.phase") == ("sun" if 1 <= i <= 4 else "moon")
             if i == 3 or i == 7:

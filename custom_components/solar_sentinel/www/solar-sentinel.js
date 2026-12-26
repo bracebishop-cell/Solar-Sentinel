@@ -253,6 +253,13 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
  .v4strip summary{cursor:pointer;list-style:none}.v4strip summary:after{content:' ⓘ';color:#91a2b7}
  #nightResults div{padding:12px 0;border-bottom:1px solid #313741;font-size:14px}
  @media(max-width:620px){.v4strip{gap:5px}.v4strip>div{padding:10px 7px;border-radius:10px}.v4strip summary,.v4strip small{font-size:10px}.v4strip b{font-size:15px}}
+ #waiting .card{padding:clamp(15px,3vw,26px);margin-bottom:14px}
+ #readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(128px,45%),1fr));gap:12px;margin:14px 0 18px}
+ #readings div{border-top:1px solid #353941;padding-top:10px;color:#bac1cb;font-size:13px}
+ #readings b{display:block;color:var(--white);font-size:clamp(18px,4vw,24px)}
+ #readings b.empty{color:#969fab}
+ #waiting p{color:#bac1cb;margin:6px 0 0}
+ #previousChart{height:200px}
  </style></head>
 <body>
 <header><div class="wrap row">
@@ -265,7 +272,12 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <div id="contextTag" class="context"></div>
 
 </div>
-<div id="warnings" role="status" hidden></div><div id="ssLoadBanner" class="ssBanner" role="status" hidden></div><section id="overview">
+<div id="warnings" role="status" hidden></div><div id="ssLoadBanner" class="ssBanner" role="status" hidden></div><section id="waiting" hidden>
+<article class="card"><h2 id="readingTitle">Power now</h2>
+<div id="readings"></div><button type="button" class="action" id="editWaiting">Change assigned entities <i data-i="arrow"></i></button></article>
+<article class="card"><h2 id="previousTitle">Battery forecast</h2><p id="forecastNote"></p>
+<div class="chart" id="previousChart" tabindex="0" aria-label="Previous battery forecast, no longer live" hidden></div></article>
+</section><section id="overview">
 <div id="headroom" class="v4strip" aria-live="polite"></div><div class="grid overviewGrid">
 <article class="card hero"><div class="scene"><canvas aria-hidden="true" id="sky"></canvas>
 <div class="eyebrow" id="command"></div><div class="number" id="deadline"></div><div class="hintline" id="reason"></div></div>
@@ -401,7 +413,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <h3>Overnight learning</h3><p>After seven usable nights, a bounded adjustment to normal night demand accounts for repeated forecast errors. The current-load calculation stays independent.</p>
 <button class="action" id="done">Got it</button></dialog>
 
-<div id="ssVersion" style="position:absolute;top:44px;right:8px;font-size:10px;color:#999;background:#1a1a2e;padding:2px 5px;border-radius:4px;z-index:20">v4.0.1</div>
+<div id="ssVersion" style="position:absolute;top:44px;right:8px;font-size:10px;color:#999;background:#1a1a2e;padding:2px 5px;border-radius:4px;z-index:20">v4.0.2</div>
 <style>
 .ssi{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1.5px solid #aaa;color:#ddd;font-size:11px;font-weight:600;margin-left:5px;cursor:pointer;vertical-align:middle}
 #sstip{position:fixed;top:70px;left:12px;right:12px;background:#1a1a2e;color:#fff;padding:12px 14px;border-radius:10px;z-index:999999;font-size:14px;text-align:center;border:1px solid #444;display:none}
@@ -495,9 +507,9 @@ function mappingUI(host){
  dialog.setAttribute('aria-labelledby','mapTitle');root.append(dialog);
  const get=s=>dialog.querySelector(s),title=get('#mapTitle'),back=get('.back'),desc=get('.desc'),list=get('.list'),search=get('.search'),area=get('textarea'),bar=get('.bar');
  let revision,draft,index=null,scroll=0;
- const name=id=>host.h?.states[id]?.attributes?.friendly_name||id;
+ const name=id=>host.h?.states?.[id]?.attributes?.friendly_name||id;
  function row(id,label,kind,choose,detail=''){
-  const s=host.h?.states[id],ok=matchUnit(s,kind);
+  const s=host.h?.states?.[id],ok=matchUnit(s,kind);
   const b=document.createElement('button');
   b.innerHTML='<div class="line"><b></b><span></span></div><small></small>';
   b.querySelector('b').textContent=label;
@@ -912,6 +924,12 @@ function previewChanges(){
    $('cfgNote').textContent='';$('cfgChart').replaceChildren();
    for(const k of ['cfgGrid','cfgLow','cfgTarget'])$(k).textContent='—';
  };
+ if(live.waiting){
+   $('cfgSource').textContent=live.waiting;
+   if(!live.canSync)$('storageNote').textContent='Waiting for Home Assistant settings or administrator access.';
+   if(revision==null&&!dirty)$('cfgState').textContent='Defaults';
+   return reset('Waiting for readings');
+ }
  if(err||conflict)return reset('Check settings');
  function draw(payload){
    if(id!==sequence)return;
@@ -955,10 +973,11 @@ const duration=m=>[m>=60?Math.floor(m/60)+'h':'',m%60||!m?(m%60)+'m':''].filter(
 const wfmt=n=>Math.round(n).toLocaleString('en-US')+' W',kwh=n=>n.toFixed(2)+' kWh',pc=n=>(Math.max(0,n)).toFixed(1)+'%';
 
 function makeScenario(){
- return {...applied,start:live.engine.result.start,watts:live.watts,soc:live.soc,pv:live.pv,base:live.engine.result.base};
+ return {...applied,start:live.engine.result?.start??Math.floor(skyClock()),watts:live.watts,soc:live.soc,pv:live.pv,base:live.engine.result?.base??effectiveBase(applied)};
 }
 
 function statusText(){
+ if(live.waiting)return 'Waiting';
  return live.engine.training==='Ready'?'Running':'Learning';
 }
 function engineStatus(){
@@ -966,11 +985,11 @@ function engineStatus(){
  for(const id of ['engineState','reportState']){
   $(id).textContent=s;$(id).classList.toggle('off',!ok);
  }
- $('engineText').textContent='Home Assistant · '+e.training+' · revision '+revision;
- $('learnedHours').textContent=p?p.home.filter(Number.isFinite).length+' of 24':'—';
- $('pvAdjust').textContent=p?(p.solarDays>=3?Math.round(p.factor*100)+'% · '+p.solarDays+' days':'Learning · '+p.solarDays+' of 3 days'):'—';
- $('heatEstimate').textContent=p?kwh(live.engine.result.heat.cycle/1000)+' · '+(p.heatDays>=3?p.heatDays+' days':'fallback'):'—';
- $('steady').textContent=wfmt(live.filtered)+(live.isSpike?' · smoothing':'')+' before heating';
+ $('engineText').textContent=revision==null?'Waiting for Home Assistant':'Home Assistant · '+e.training+' · revision '+revision;
+ $('learnedHours').textContent=p?.home?p.home.filter(Number.isFinite).length+' of 24':'—';
+ $('pvAdjust').textContent=p?.solarDays!=null?(p.solarDays>=3?Math.round(p.factor*100)+'% · '+p.solarDays+' days':'Learning · '+p.solarDays+' of 3 days'):'—';
+ $('heatEstimate').textContent=live.engine.result?.heat?kwh(live.engine.result.heat.cycle/1000)+' · '+(p.heatDays>=3?p.heatDays+' days':'fallback'):'—';
+ $('steady').textContent=live.waiting?'—':wfmt(live.filtered)+(live.isSpike?' · smoothing':'')+' before heating';
 }
 
 function clockAt(ts){return new Date(ts*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Africa/Johannesburg'})}
@@ -1293,11 +1312,52 @@ function ssSolar(){
  }catch(err){ssFail('ssWindows','best windows',err)}
 }
 
+function renderWaiting(){
+ stopSky();
+ const future=$('future');
+ cancelAnimationFrame(future._move);future._hover=null;
+ $('date').textContent=dateText();
+ $('contextTag').textContent='';
+ $('ssLoadBanner').hidden=true;
+ $('feedStatus').textContent='Waiting';
+ if($('waiting').hidden)return;
+ const solar=view==='solar',r=live.readings;
+ $('readingTitle').textContent=solar?'Solar readings':'Power now';
+ const rows=solar?
+   [['Solar power',r.pv,wfmt],['Forecast now',r.forecastPower,wfmt],['Remaining today',r.remaining,kwh],['Tomorrow',r.tomorrow,kwh],['Next sunrise',r.rise,clockAt],['Next sunset',r.set,clockAt]]:
+   [['Battery level',r.soc,n=>n+'%'],['Household load',r.load,wfmt],['Solar power',r.pv,wfmt],['Grid import',r.grid,wfmt],['Geyser power',r.heater,wfmt],['Next sunrise',r.rise,clockAt]];
+ $('readings').replaceChildren(...rows.map(([name,n,format])=>{
+   const cell=document.createElement('div'),value=document.createElement('b');
+   value.textContent=n==null?'—':format(n);
+   if(n==null){value.className='empty';value.setAttribute('aria-label','Unavailable')}
+   cell.append(name,value);return cell;
+ }));
+ const prev=live.previous,chart=$('previousChart');
+ chart.hidden=!prev||solar;
+ $('previousTitle').textContent=solar?'Solar forecast':prev?'Last battery forecast':'Battery forecast';
+ $('forecastNote').textContent='The forecast updates automatically when readings return.';
+ if(chart.hidden){chart.replaceChildren();return}
+ $('forecastNote').textContent=date(prev.ts*1000)+' · '+clockAt(prev.ts)+' SAST · Historical only. Waiting for fresh readings.';
+ const n=prev.t.length-1;
+ plot('previousChart',{series:[{data:prev.expected,col:gray,area:true}],count:n+1,yMax:100,ticks:[0,25,50,75,100],unit:'%',
+   labels:[0,Math.round(n/2),n].map(i=>[i,clockAt(prev.t[i])]),tooltip:i=>'Previous · '+clockAt(prev.t[i])+' · '+pc(prev.expected[i])});
+}
+
 function render(){
  engineStatus();
+ const waiting=!!live.waiting;
+ $('overview').hidden=waiting||view!=='overview';
+ $('solar').hidden=waiting||view!=='solar';
+ $('waiting').hidden=!waiting||!['overview','solar'].includes(view);
  $('warnings').hidden=!live.notes.length;$('warnings').textContent=live.notes.join(' ');
  $('feedStatus').textContent=live.notes.length?'Check inputs':'Live';
  $('feedStatus').style.color=live.notes.length?gold:mint;
+ if(waiting){
+   renderWaiting();
+   if(view==='settings')previewChanges();
+   if(view==='accuracy')renderTest();
+   return;
+ }
  ssBanner();
 
  if(view==='overview'){if($('future')._hover==null)landscape();renderDay()}
@@ -1316,7 +1376,7 @@ q('[data-view]').forEach(el=>el.onclick=()=>changeView(el.dataset.view));
 
 q('[data-help]').forEach(a=>a.onclick=()=>$('about').showModal());$('done').onclick=$('close').onclick=()=>$('about').close();
 
-$('entityButton').onclick=edit;
+$('editWaiting').onclick=$('entityButton').onclick=edit;
 window.addEventListener('resize',render);
 document.fonts.ready.then(render);render();
 return {stop(){stopSky();cancelAnimationFrame($('future')._move)},refresh(packet){
@@ -1363,8 +1423,8 @@ class SolarSentinel extends HTMLElement{
  constructor(){
   super();
   const root=this.attachShadow({mode:'open'});
-  root.innerHTML='<style>:host{display:block;color:#f3f5fa;background:#0c0e12}iframe{display:block;width:100%;height:calc(100vh - var(--header-height,56px));height:calc(100dvh - var(--header-height,56px));min-height:400px;border:0}section{padding:30px;font:15px/1.55 system-ui;overflow-wrap:anywhere}strong{color:#ffcf75;display:block;font-size:18px;margin-bottom:8px}[hidden]{display:none}</style><section role="status"><strong>Solar Sentinel</strong><span>Waiting for Home Assistant…</span><p><button type="button">Change assigned entities</button></p></section><iframe title="Solar Sentinel" hidden></iframe>';
-  this.edit=mappingUI(this);root.querySelector('section button').onclick=this.edit;this.box=root.querySelector('section');this.frame=root.querySelector('iframe');
+  root.innerHTML='<style>:host{display:block;color:#f3f5fa;background:#0c0e12}iframe{display:block;width:100%;height:calc(100vh - var(--header-height,56px));height:calc(100dvh - var(--header-height,56px));min-height:400px;border:0}</style><iframe title="Solar Sentinel"></iframe>';
+  this.edit=mappingUI(this);this.frame=root.querySelector('iframe');
   this.frame.onload=()=>{if(!this.frame.contentDocument?.getElementById('overview'))return;this.ready=true;this.app=null;this.update()};
  }
  setConfig(c){
@@ -1394,7 +1454,8 @@ class SolarSentinel extends HTMLElement{
  }
 
  async save(entities,settings,revision){
-  if(!this.h.user?.is_admin)throw new Error('Administrator access required.');
+  if(!this.canSync&&this.h?.user?.is_admin)throw new Error('Waiting for Home Assistant. Reopen settings once connected.');
+  if(!this.h?.user?.is_admin)throw new Error('Administrator access required.');
   if(revision==null)throw new Error('Waiting for the Home Assistant integration.');
   return this.h.callWS({type:'call_service',domain:'solar_sentinel',service:'configure',service_data:{entities,settings,revision}});
  }
@@ -1412,44 +1473,92 @@ class SolarSentinel extends HTMLElement{
  }
 
  update(){
-  if(!this.isConnected||!this.ready||!this.ids||!this.h||document.hidden)return;
-  const h=this.h,now=Date.now();
-  try{
-   if(h.connected===false||h.connection?.connected===false)throw new Error('Home Assistant disconnected. Waiting to reconnect.');
+  if(!this.isConnected||!this.ready||!this.ids||document.hidden)return;
+  const h=this.h||{},now=Date.now(),connected=!!this.h&&h.connected!==false&&h.connection?.connected!==false;
+  const states=connected?h.states||{}:{};
+  const engineAt=id=>{
+   const state=states[id],e=state?.attributes?.engine;
+   return state?.state!=='unavailable'&&!(state?.state==='unknown'&&e?.status==='Running')&&e?.version===2&&e.v===5?e:null;
+  };
+  let e=engineAt(this.engineName||'sensor.solar_sentinel');
+  if(!e){
+   this.engineName=Object.keys(states).find(k=>k.startsWith('sensor.')&&engineAt(k)?.ids?.forecastPower);
+   e=engineAt(this.engineName);
+  }
+  this.engine=e;
+  if(e?.ids)this.ids={...this.defaults,...e.ids};
+  this.canSync=!!h.user?.is_admin&&!!h.services?.solar_sentinel?.configure&&e?.revision!=null;
+  const read=(key,unit='W',max=50000,age=15)=>{
+   const state=states[this.ids[key]],n=number(state,unit);
+   const at=Date.parse(state?.last_reported||(e?.status==='Running'?null:state?.last_updated));
+   if(n==null||n<0||n>max||now-at>age*MINUTE||at-now>2*MINUTE)return null;
+   return n;
+  };
+  const soc=read('soc','%',100,10),load=read('load','W',50000,10);
+  const x=e?.inputs,p=e?.profile||{};
+  // The engine remains authoritative when the HA user cannot see raw sensors.
+  // Explicit unavailable readings invalidate a still-running snapshot immediately.
+  const missing=[];
+  this.seenInputs??=new Set();
+  for(const [key,n,label] of [['soc',soc,'battery level'],['load',load,'household load']]){
+   const id=this.ids[key];
+   if(states[id])this.seenInputs.add(id);
+   if(n==null&&(!x||this.seenInputs.has(id)))missing.push(label);
+  }
+  const reason=!connected||!h.states?'Waiting for Home Assistant':
+    missing.length?'Waiting for '+missing.join(' and '):
+    !e?'Waiting for Solar Sentinel':
+    e.status!=='Running'||!x||!e.result||!e.series||!Number.isFinite(x.soc)||!Number.isFinite(x.raw)?
+      (e.status?.startsWith('Check ')?'Waiting for '+e.status.slice(6).toLowerCase():'Waiting for the forecast'):
+    !Number.isFinite(e.ts)||Math.abs(now-e.ts*1000)>125000?'Waiting for a fresh forecast':null;
 
-   const name=this.engineName||'sensor.solar_sentinel';
-   let e=h.states[name]?.attributes?.engine;
-   if(!e||e.version!==2||e.v!==5){
-    this.engineName=Object.keys(h.states).find(k=>k.startsWith('sensor.')&&h.states[k]?.attributes?.engine?.v===5&&h.states[k].attributes.engine.ids?.forecastPower);
-    e=h.states[this.engineName]?.attributes?.engine;
-   }
-   this.engine=e;
-   if(e?.ids)this.ids={...e.ids};
-   if(!e||e.v!==5)throw new Error('Waiting for the Solar Sentinel 4 engine.');
-   if(e.status!=='Running'||!e.inputs||!e.result||!e.series)throw new Error(e.status);
-   if(Math.abs(now-e.ts*1000)>125000)throw new Error('Waiting for a recent forecast.');
-   const x=e.inputs,p=e.profile;
-   const data={now:e.ts*1000,start:midnight(e.ts*1000),rise:x.rise_ts*1000,set:x.set_ts*1000,preDawn:x.predawn,
-     missingSun:x.sun_missing,soc:x.soc,watts:x.raw+(x.heater>300?x.heater:0),pv:x.pv,
-     heater:x.heater,used:x.used,remaining:x.rem,tomorrow:x.tom||null,grid:x.grid,
-     notes:[...x.notes],engine:e,sameIds:true,model:p,filtered:x.steady,isSpike:x.raw-x.steady>=600,
-     canSync:!!h.user?.is_admin&&!!h.services?.solar_sentinel?.configure,
-     learning:{watts:p.base,n:p.nights,end:p.nightEnd,series:p.series,state:p.base==null?'short':'ready'}};
-   if(Object.keys(this.yaml||{}).some(k=>this.yaml[k]!==this.ids[k]))data.notes.push('Shared assignments active. To import card YAML, open Assigned entities and reset to card.');
-
-   data.show=this.show||{};
-   data.horizonSource=this.horizonSource||'card';
-   this.applyTheme();
-   const signature=JSON.stringify([e.ts,e.revision,data.canSync,data.notes,this.show]);
-   if(this.app&&this.signature===signature&&!this.frame.hidden)return;
-   this.frame.hidden=false;this.box.hidden=true;
+  const shared={canSync:this.canSync,show:this.show,horizonSource:this.horizonSource};
+  const display=data=>{
+   const key=JSON.stringify([data.waiting||data.now,data.engine.revision,data.canSync,data.notes,this.show,this.horizonSource,data.readings,data.previous?.ts,data.waiting&&Math.floor(now/MINUTE)]);
+   if(this.app&&this.signature===key)return;
    if(this.app)this.app.refresh(data);
    else this.app=mount(this.frame.contentWindow,this.frame.contentDocument,data,this.edit,(settings,rev)=>this.save({},settings,rev),settings=>this.h.callWS({type:'solar_sentinel/preview',settings}));
-   this.signature=signature;
-  }catch(err){
-   this.frame.hidden=true;this.app?.stop();this.signature='';this.box.hidden=false;
-   this.box.querySelector('span').textContent='Forecast paused. '+err.message;
+   this.signature=key;
+  };
+  this.applyTheme();
+  if(e){
+   const {revision,settings,training,scores,overnight,profile}=e;
+   this.meta={revision,settings,training,scores,overnight,profile};
+   if(this.previous?.revision!==revision)this.previous=null;
   }
+  if(!reason){
+   try{
+    const data={...shared,now:e.ts*1000,start:midnight(e.ts*1000),rise:x.rise_ts*1000,set:x.set_ts*1000,preDawn:x.predawn,
+     missingSun:x.sun_missing,soc:x.soc,watts:x.raw+(x.heater>300?x.heater:0),pv:x.pv,
+     heater:x.heater,used:x.used,remaining:x.rem_known===false?null:x.rem,tomorrow:x.tom_known?x.tom:(x.tom||null),grid:x.grid,
+     notes:[...x.notes],engine:e,sameIds:true,model:p,filtered:x.steady,isSpike:x.raw-x.steady>=600,
+     learning:{watts:p.base,n:p.nights,end:p.nightEnd,series:p.series,state:p.base==null?'short':'ready'}};
+    if(Object.keys(this.yaml||{}).some(k=>this.yaml[k]!==this.ids[k]))data.notes.push('Shared assignments active. To import card YAML, open Assigned entities and reset to card.');
+    display(data);
+    this.previous={revision:e.revision,ts:e.ts,t:e.series.t,expected:e.series.soc.expected};
+    return;
+   }catch(err){console.warn('Solar Sentinel forecast unavailable',err);this.signature=''}
+  }
+  // Never invent charge, demand or safe load limits while the engine catches up.
+  const waiting=reason||'Waiting for a complete forecast',m=this.meta||{},model=m.profile||{};
+  const event=(key,attr)=>{
+   for(const iso of [states[this.ids[key]]?.state,states[this.ids.sun]?.attributes?.[attr]]){
+    const ts=Date.parse(iso);if(ts>now&&ts-now<25*3600000)return ts/1000;
+   }
+   return null;
+  };
+  const energy=k=>{
+   const state=states[this.ids[k]],at=Date.parse(state?.last_reported||state?.last_updated);
+   const n=read(k,'Wh',200000,1080);
+   return n==null||at<midnight(now)?null:n/1000;
+  };
+  const a=read('pv1'),b=read('pv2');
+  const readings={soc,load,pv:read('pv')??(a!=null&&b!=null?a+b:null),grid:read('grid','W',50000,10),heater:read('heater'),
+    remaining:energy('remaining'),tomorrow:energy('tomorrow'),forecastPower:read('forecastPower','W',50000,120),
+    rise:event('rise','next_rising'),set:event('set','next_setting')};
+  display({...shared,waiting,readings,previous:this.previous,now,start:midnight(now),missingSun:true,
+    engine:{...m,status:'Waiting',settings:m.settings||{},scores:m.scores||{}},model,notes:[waiting+'. Readings update automatically.'],
+    learning:{watts:model.base??null,n:model.nights,end:model.nightEnd,state:model.nightEnd?'ready':'loading'}});
  }
 }
 if(!customElements.get('solar-sentinel')){

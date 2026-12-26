@@ -234,6 +234,55 @@ async def fixtures():
     await s.tick()
     assert s.active()
 
+    for key in s.ids:
+        for state in (None, "unknown", "unavailable"):
+            h.sample()
+            if state is None:
+                h.states.pop(s.ids[key], None)
+            else:
+                h.states[s.ids[key]] = NS(
+                    state=state, attributes={}, last_updated=Clock.clock
+                )
+            await s.tick()
+            if key in ("soc", "load"):
+                assert not s.active() and not s.last["series"]
+            else:
+                assert s.active() and s.last["series"], key
+            h.sample()
+            await s.tick()
+            assert s.active()
+    # 00:07 SAST, before the provider updates the prior evening's zero.
+    Clock.clock = day + timedelta(hours=22)
+    h.sample()
+    h.states[s.ids["remaining"]].state = "0"
+    h.states[s.ids["set"]].state = iso(2572)
+    await s.tick()
+    assert s.durable()["sun_cache"]["outlook"]["2026-12-23"] == 21000
+    Clock.clock = day + timedelta(days=1, minutes=7)
+    for k in ("soc", "load", "heater", "energy"):
+        h.states[s.ids[k]].last_updated = Clock.clock
+    await s.tick()
+    x = s.last["inputs"]
+    assert x["predawn"] and x["rem"] == 21000 and not x["tom_known"]
+    assert any(s.last["series"]["pv_w"])
+    assert any("last evening" in note for note in x["notes"])
+    assert x["heater_known"] and not any("offline" in note for note in x["notes"])
+    h.states[s.ids["tomorrow"]].state = "37"
+    h.states[s.ids["tomorrow"]].last_updated = Clock.clock
+    await s.tick()
+    assert s.last["inputs"]["rem"] == 21000
+    h.states[s.ids["remaining"]].last_updated = Clock.clock
+    for wh in (0, 14):
+        h.states[s.ids["remaining"]].state = str(wh)
+        await s.tick()
+        x = s.last["inputs"]
+        assert x["rem"] == wh * 1000 and x["rem_known"]
+        assert not any("forecast" in note for note in x["notes"])
+    h.states[s.ids["remaining"]].state = "unavailable"
+    s.data.pop("sun_cache")
+    await s.tick()
+    assert not s.last["inputs"]["rem_known"] and not any(s.last["series"]["pv_w"])
+
     async def fail():
         raise RuntimeError("injected")
 
