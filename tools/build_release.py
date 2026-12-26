@@ -16,7 +16,7 @@ def build(tag):
     manifest = json.loads((ROOT / "manifest.json").read_text())
     if manifest["domain"] != ROOT.name or tag != "v" + manifest["version"]:
         raise ValueError("Integration manifest does not match release tag")
-    if f">{tag}</div>" not in (ROOT / "www/solar-sentinel.js").read_text():
+    if f'id="ssVersion">{tag}</span>' not in (ROOT / "www/solar-sentinel.js").read_text():
         raise ValueError("Dashboard version does not match release tag")
     paths = subprocess.check_output(
         ["git", "ls-files", "-z", "--", ROOT], text=True

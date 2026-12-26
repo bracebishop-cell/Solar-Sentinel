@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation. Select the main branch if the tagged release is older than 4.0.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.2.0** on the card. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v4.2.1** at the bottom of Settings. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -19,7 +19,7 @@ The manual installation alternative is to copy the entire `custom_components/sol
 
 ## Morning load planning
 
-The Overview now estimates when to reduce household demand so the geyser can start and the battery can still cover the night. If running a heavy load delays the earliest start, the card also shows when to reduce to avoid that delay. A missed or late start is flagged even if battery charge looks good.
+The Haldex Engine estimates when to reduce household demand so the geyser can start and the battery can still cover the night. If running a heavy load delays the earliest start, the Solar tab shows when to reduce to avoid that delay. A missed or late start is flagged even if battery charge looks good.
 
 The model follows the noon check and an upward crossing above 89% before 16:00. It plans for a full 90 minutes by 17:00, so 15:30 is the latest recommended start. A 45-minute manual run does not replace the daily automatic run. The forecast is recalculated each minute. Conditions can change.
 
@@ -31,7 +31,7 @@ Solar Sentinel only reads these entities. It cannot start the geyser, confirm wa
 
 ## Automatic solar selection
 
-Overview gives the outlook and battery guidance. Solar shows energy left today and tomorrow’s full-day estimate in kWh. Accuracy shows the selected method, both error rates and the sample size. Settings holds the manual output adjustment.
+Overview shows current demand, the reduction deadline and the battery graph. Solar includes the outlook, schedule guidance and expandable power flow details. Solar shows energy left today and tomorrow’s full-day estimate in kWh. Accuracy shows the selected method, both error rates and the sample size. Settings holds the manual output adjustment.
 
 Solar Sentinel compares the Home Assistant forecast with an adaptive version. The correction uses the median actual-to-forecast ratio from at least three suitable days in the last 14 days. It needs hourly history for solar power, forecast power and battery charge. If these readings are missing, the original forecast is used.
 
@@ -49,7 +49,7 @@ Solar Sentinel compares the Home Assistant forecast with an adaptive version. Th
 - The next rising and setting events determine daylight. The Sun state can lag at the horizon. Valid times are cached for up to 36 hours and rolled forward during brief outages. With no valid times the model excludes solar and waits for the integration to recover. If battery level or household load is missing, all tabs stay open. Missing readings show a dash. Any previous graph is labelled historical and load advice returns automatically with a fresh forecast.
 - Before sunrise, Solar Sentinel can use the previous evening’s forecast for the current date until the provider updates. A new zero reading is valid. If no estimate is available, the forecast excludes solar.
 - The next-hour sensor reports zero if less than an hour remains before sunset. The overview shows a separate until-sunset value for the actual duration. Any extra watts offered must fit the total inverter power, battery top-up and overnight reserve. Set maximum charging power in watts if known. Zero leaves that separate cap disabled.
-- The graph shows the current load held, a usual-night scenario, the suggested reduction when needed, and a cautious to optimistic range. Threshold crossing is a prediction. Measured grid imports are shown separately. The curves simulate battery demand without grid support, so the inverter can hold a higher charge after switching to grid.
+- The graph shows the current load and a reduction plan when needed and feasible. The Solar tab has the scenario range. Threshold crossing is a prediction. Measured grid imports are shown separately. The curves simulate battery demand without grid support, so the inverter can hold a higher charge after switching to grid.
 
 ## Inputs and learning
 

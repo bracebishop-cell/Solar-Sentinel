@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable tag matching the manifest and release notes, e.g. v4.2.0
+        description: Stable tag matching the manifest and release notes, e.g. v4.2.1
         type: string
         required: true
 permissions:
@@ -31,19 +31,19 @@ jobs:
   release:
     name: Build and publish stable release
     needs: checks
-    # Publish v4.2.0 only for this release workflow update.
+    # Publish v4.2.1 only for this release workflow update.
     # Future releases require an explicit manual run on main.
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.event.before == '4e6bc3cd6df0069d035e7bf3de2489760d857c18'))
+       (github.event_name == 'push' && github.event.before == '1b5cf564519eeecee14c71e870252cc355f995dd'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     concurrency: solar-sentinel-stable-release
     env:
-      TAG: ${{ inputs.tag || 'v4.2.0' }}
+      TAG: ${{ inputs.tag || 'v4.2.1' }}
       TARGET: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -55,8 +55,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TARGET"
           python3 tools/build_release.py "$TAG"
           sha256sum -c "Solar-Sentinel-$TAG.zip.sha256"
-          if [[ "$TAG" == v4.2.0 ]]; then
-            echo 'fc0d3ad35f6e2a85e59888237aaec7e5e70e7282acbf9a180ca83ff9f5b20fed  Solar-Sentinel-v4.2.0.zip' | sha256sum -c -
+          if [[ "$TAG" == v4.2.1 ]]; then
+            echo 'ed363c2b1b332afbaa741d88beb7eeee69fc4411e59447c0d813b9381c73167f  Solar-Sentinel-v4.2.1.zip' | sha256sum -c -
           fi
           test -s "releases/$TAG.md"
       - name: Publish tag, notes, ZIP and SHA-256

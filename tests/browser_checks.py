@@ -157,7 +157,13 @@ with sync_playwright() as pw:
                             "!el('solarBattery') && !el('pvHome') && el('ssLoadBanner').hidden"
                         )
                     if tab == "overview":
-                        assert "kWh" not in run("el('ssTomorrow').innerText")
+                        assert run(
+                            "el('overview').querySelector('.engineBrand').textContent==='Haldex Engine'"
+                        )
+                        assert run(
+                            "!el('overview').contains(el('heatPlan')) && !el('overview').contains(el('ssTomorrow'))"
+                        )
+                        assert run("!d.body.innerText.toLowerCase().includes('geyser')")
                     if tab == "accuracy":
                         assert run(
                             "el('sourceOriginal').classList.contains('selected')"
@@ -231,10 +237,22 @@ with sync_playwright() as pw:
         run("e=>{frameUpdate(e);nav('overview')}", morning)
         pg.wait_for_timeout(200)
         assert run(
-            "el('deadline').textContent==='09:23' && el('heatTitle').textContent.includes('13:15–14:45')"
+            "el('deadline').textContent==='09:23' && el('reason').innerText.includes('23 min left')"
         )
         assert run(
-            "el('heatAdvice').textContent.includes('12:47') && el('cycleCard').hidden"
+            "el('ssLoadBanner').innerText.includes('3,561 W') && el('ssLoadBanner').innerText.includes('758 W')"
+        )
+        assert run(
+            "el('batteryNow').textContent==='48%' && el('batteryState').textContent==='Discharging'"
+        )
+        assert run(
+            "el('nightLow').textContent==='25.1%' && el('evening').textContent==='78.1%'"
+        )
+        assert run(
+            "!el('future').querySelector('[stroke=\"#b496ff\"]') && !d.body.innerText.toLowerCase().includes('geyser')"
+        )
+        assert run(
+            "el('heatPlan').getClientRects().length===0 && el('headroom').getClientRects().length===0"
         )
         assert run("d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth")
         if os.getenv("SS_CAPTURE"):
@@ -242,10 +260,19 @@ with sync_playwright() as pw:
             if width == 390:
                 pg.set_viewport_size({"width": 390, "height": 1350})
                 pg.wait_for_timeout(500)
-                pg.screenshot(path="/tmp/Solar-Sentinel-4.2.0-Morning.png")
+                pg.screenshot(path="/tmp/Solar-Sentinel-4.2.1-Morning.png")
                 pg.set_viewport_size({"width": 390, "height": 900})
         run("nav('solar')")
-        assert run("el('ssWindows').hidden")
+        assert run(
+            "el('ssWindows').hidden && el('heatTitle').textContent.includes('13:15–14:45')"
+        )
+        assert run(
+            "el('heatAdvice').textContent.includes('12:47') && el('cycleCard').hidden"
+        )
+        run("el('solarDetails').open=true")
+        assert run(
+            "el('headroom').offsetWidth>0 && d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth"
+        )
         run("nav('settings')")
         assert run("el('set-geyserWatts').value==='3000'")
         run("el('entityButton').click()")

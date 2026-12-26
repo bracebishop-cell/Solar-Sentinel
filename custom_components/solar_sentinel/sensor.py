@@ -295,7 +295,7 @@ def _device_info(entry_id):
         identifiers={(DOMAIN, entry_id)},
         name="Solar Sentinel",
         manufacturer="Solar Sentinel",
-        model="Local Battery Forecast Engine",
+        model="Haldex Engine",
         sw_version=VERSION,
     )
 
