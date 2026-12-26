@@ -4,10 +4,11 @@ import asyncio
 import os
 from pathlib import Path
 
-from adapter_checks import fixtures
+from adapter_checks import fixtures, heavy_load
 from playwright.sync_api import sync_playwright
 
 records = asyncio.run(fixtures())
+heavy = asyncio.run(heavy_load())
 source = Path("custom_components/solar_sentinel/www/solar-sentinel.js").read_text()
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_BIN"))
@@ -87,6 +88,28 @@ with sync_playwright() as pw:
         run("el('entityButton').click()")
         run("card.shadowRoot.querySelector('.apply').click()")
         assert run("calls.at(-1).service_data.revision") == 1
+        # Verify both paths after a live refresh and after navigating back,
+        # with a regular HA user as well as the admin on the same payload.
+        run("()=>{nav('overview');h.user.is_admin=false}")
+        run("e=>frameUpdate(e)", heavy)
+        pg.wait_for_timeout(850)
+        for revisit in (False, True):
+            if revisit:
+                run("()=>{nav('solar');nav('overview')}")
+            assert run("""()=>{
+                const svg=el('future').querySelector('svg');
+                const path=color=>svg.querySelector('path[stroke="'+color+'"][fill="none"]:not([stroke-dasharray])');
+                const held=path('#ff575b'),planned=path('#63dab1');
+                const start=p=>p.getPointAtLength(0);
+                const end=p=>p.getPointAtLength(p.getTotalLength());
+                return !el('planKey').hidden && el('planKey').textContent.includes('After reduction')
+                  && held && planned && start(planned).x>start(held).x
+                  && planned.getTotalLength()>40 && end(planned).y<end(held).y;
+            }"""), width
+        if os.getenv("SS_CAPTURE"):
+            pg.frame_locator("iframe").locator(".hero").screenshot(
+                path=f"/tmp/plan-{width}.png"
+            )
         assert not errors, errors
         ctx.close()
         print("Dashboard passed", width)

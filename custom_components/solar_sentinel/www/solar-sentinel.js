@@ -234,7 +234,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 @media(max-width:540px){.ssBanner{font-size:12px;padding:9px 12px}.ssBanner .ssSub{margin-left:0;width:100%}.ssBar{grid-template-columns:68px minmax(0,1fr) 56px;gap:7px}.ssFacts b{font-size:16px}.ssTomVal{font-size:25px}.ssChip{padding:7px 11px}}
 @media(prefers-reduced-motion:reduce){.ssBar i em{transition:none}}
 /* v3.7.3 visual polish */
-.legend .key.band{gap:6px}.ssBandKey{display:inline-block;width:16px;height:9px;border-radius:3px;background:#8cb9fb;opacity:.38;margin-right:2px}
+.legend .key.band:before{display:none}.legend .key.band{gap:6px}.ssBandKey{display:inline-block;width:16px;height:9px;border-radius:3px;background:#8cb9fb;opacity:.38;margin-right:2px}
 .ssNightSpark{display:flex;align-items:flex-end;gap:5px;height:74px;margin:14px 0 4px;border-bottom:1px solid var(--divider-color,var(--line));position:relative}
 .ssNightSpark i{flex:1;border-radius:4px 4px 0 0;background:var(--mint);min-width:3px;position:relative}
 .ssNightSpark i.gap{background:#4b5360;opacity:.6}
@@ -394,14 +394,14 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </main>
 <dialog id="about"><div class="row"><h2>How it works</h2><button aria-label="Close" id="close"><i data-i="close"></i></button></div>
 <p>Home Assistant recalculates every minute. Save settings once for all devices. The card never switches appliances.</p>
-<h3>Keeping your reserve</h3><p>The current load line assumes demand stays at least as high as the usual hourly load after 15 minutes. The dashed line shows a return to normal. A reduction time tells you when to lower demand to meet the morning target. The shaded band shows different solar and household scenarios.</p>
+<h3>Keeping your reserve</h3><p>When you need to reduce demand, red shows what happens if the load continues. Green starts at the suggested reduction time. The current load line assumes demand stays at least as high as the usual hourly load after 15 minutes. The dashed line shows a return to normal. A reduction time tells you when to lower demand to meet the morning target. The shaded band shows different solar and household scenarios.</p>
 <p><span id="gridHelp"></span> The curves show battery charge without grid help. Actual import is measured separately. <span id="batteryHelp"></span></p>
 <h3>Daylight and heating</h3><p>Sunrise and sunset follow Home Assistant’s Sun integration. When it updates, recent times can be reused. The forecast reserves the daily heating cycle and shows uncertainty if readings are missing. No schedule changes.</p>
 <h3>Extra power</h3><p>Forecast solar can exceed measured output when full batteries limit production. Extra watts are checked against the inverter, daylight left, battery top-up and overnight reserve. Weather can still change.</p>
 <h3>Overnight learning</h3><p>After seven usable nights, a bounded adjustment to normal night demand accounts for repeated forecast errors. The current-load calculation stays independent.</p>
 <button class="action" id="done">Got it</button></dialog>
 
-<div id="ssVersion" style="position:absolute;top:44px;right:8px;font-size:10px;color:#999;background:#1a1a2e;padding:2px 5px;border-radius:4px;z-index:20">v4.0.0</div>
+<div id="ssVersion" style="position:absolute;top:44px;right:8px;font-size:10px;color:#999;background:#1a1a2e;padding:2px 5px;border-radius:4px;z-index:20">v4.0.1</div>
 <style>
 .ssi{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1.5px solid #aaa;color:#ddd;font-size:11px;font-weight:600;margin-left:5px;cursor:pointer;vertical-align:middle}
 #sstip{position:fixed;top:70px;left:12px;right:12px;background:#1a1a2e;color:#fff;padding:12px 14px;border-radius:10px;z-index:999999;font-size:14px;text-align:center;border:1px solid #444;display:none}
@@ -1076,17 +1076,27 @@ function drawFuture(id){
   const _exp=_s.soc.expected,_caut=Array.isArray(_s.soc.cautious)&&_s.soc.cautious.length===_n?_s.soc.cautious:_exp,_opt=Array.isArray(_s.soc.optimistic)&&_s.soc.optimistic.length===_n?_s.soc.optimistic:_exp;
   const r=live.engine.result,ok=r.expected.ok,lines=[{data:_exp,col:ok?mint:red,area:true,width:2.5}],marks=[];
   const axis=mins=>{const ts=_s.t[0]+mins*60,k=_s.t.findIndex(t=>t>=ts);return k<1?0:k-1+(ts-_s.t[k-1])/(_s.t[k]-_s.t[k-1])};
-  if(r.reduce_in!=null)lines.push({data:_s.soc.planned,col:mint,width:2.5});
-  lines.push({data:_s.soc.typical,col:'#b496ff',dash:true,width:1.8});
-  if(r.reduce_in>0){
+  const hasPlan=r.reduce_in!=null;
+  // The forecasts coincide before the reduction. Leave that part red,
+  // then draw the plan from the exact split between compact samples.
+  lines.push({data:_s.soc.typical,col:'#b496ff',dash:true,width:1.6});
+  if(hasPlan){
    const pos=axis(r.reduce_in),i=Math.floor(pos);
-   marks.push([pos,_exp[i]+((_exp[i+1]??_exp[i])-_exp[i])*(pos-i),mint,stamp(r.start+r.reduce_in)]);
+   const split=_exp[i]+((_exp[i+1]??_exp[i])-_exp[i])*(pos-i);
+   const following=_s.soc.planned.slice(i+1);
+   const x=[pos,...following.map((_,j)=>i+j+1)];
+   // Let both colours show through when the paths are only a pixel apart.
+   const close=following.every((v,j)=>Math.abs(v-_exp[i+1+j])<1.5);
+   lines.push({x,data:[split,...following],col:mint,width:2.8,dash:close});
+   if(r.reduce_in>0)marks.push([pos,split,mint,stamp(r.start+r.reduce_in)]);
   }
   if(r.expected.grid>0)marks.push([axis(r.expected.grid),o.gridLevel,red,stamp(r.start+r.expected.grid)]);
   plot(id,{times:_s.t,hlines:Math.abs(o.goal-o.gridLevel)>3?[[o.goal,'#c9a6ff','']]:[],band:[_caut,_opt],series:lines,labels:_labels,count:_n,yMax:100,ticks:[0,20,40,60,80,100].filter(v=>Math.abs(o.gridLevel-v)>9).concat(o.gridLevel).sort((a,b)=>a-b),unit:'%',threshold:o.gridLevel,marks,
   tooltip:i=>'<b>'+clockAt(_s.t[i])+'</b><br>Current load · '+pc(_exp[i])+'<br>Usual night · '+pc(_s.soc.typical[i])+(r.reduce_in!=null?'<br>Plan · '+pc(_s.soc.planned[i]):'')+'<br>Range · '+pc(_caut[i])+' – '+pc(_opt[i])+'<br>Solar · '+wfmt(_s.pv_w[i])+' · Home · '+wfmt(_s.load_w[i]+_s.geyser_w[i])});
-  $('planKey').hidden=r.reduce_in==null;
-  $('holdKey').style.setProperty('--key',ok?mint:red);$('holdKey').textContent='Current load';
+  $('planKey').hidden=!hasPlan;
+  $('planKey').textContent='After reduction · low '+pc(r.planned.low);
+  $('holdKey').style.setProperty('--key',ok?mint:red);
+  $('holdKey').textContent=hasPlan?'Current load · low '+pc(r.expected.low):'Current load';
   ssGraphKeys();
  }
 

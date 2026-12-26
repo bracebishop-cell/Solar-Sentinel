@@ -257,3 +257,28 @@ async def fixtures():
 if __name__ == "__main__":
     asyncio.run(fixtures())
     print("Adapter checks passed")
+
+
+async def heavy_load():
+    """Real forecast payload for a sustained evening load with a later reduction."""
+    h = HA()
+    h.data = {}
+    Clock.clock = datetime(2026, 12, 22, 19, 41, tzinfo=m.ZONE)
+    h.sample()
+    s = m.Forecast(Store(), dict(settings=dict(goal=21)), {})
+    s.hass = h
+    for key, value in {
+        "soc": 76,
+        "load": 2.512,
+        "pv": 0,
+        "rise": "2026-12-23T02:53:00Z",
+        "set": "2026-12-23T16:53:00Z",
+    }.items():
+        h.states[s.ids[key]].state = str(value)
+    h.states.pop(s.ids["energy"])
+    await s.tick()
+    result = s.last["result"]
+    assert (
+        result["reduce_in"] > 0 and result["planned"]["low"] > result["expected"]["low"]
+    )
+    return s.last
