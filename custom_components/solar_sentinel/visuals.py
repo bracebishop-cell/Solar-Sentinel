@@ -2,7 +2,14 @@
 
 from datetime import timedelta
 
-from .model import DEFAULT_SHAPE, active_shape, calculate, forecast_daylight_curve, surplus_detail, valid
+from .model import (
+    DEFAULT_SHAPE,
+    active_shape,
+    calculate,
+    forecast_daylight_curve,
+    surplus_detail,
+    valid,
+)
 
 
 def _start_axis(x):
@@ -29,9 +36,7 @@ def build_series(x, c, p, now, res=None, traces=None, step=15):
         return None
     start = _start_axis(x)
     pre = bool(x.get("predawn"))
-    idx = [0] + [
-        i for i in range(1, len(tr)) if (tr[i][0] + 1 - start) % step == 0
-    ]
+    idx = [0] + [i for i in range(1, len(tr)) if (tr[i][0] + 1 - start) % step == 0]
     if idx[-1] != len(tr) - 1:
         idx.append(len(tr) - 1)
     r1 = lambda v: round(max(0.0, v), 1)
@@ -39,6 +44,11 @@ def build_series(x, c, p, now, res=None, traces=None, step=15):
         "step_min": step,
         "t": [_epoch(now, start if i == 0 else tr[i][0] + 1, pre) for i in idx],
         "soc": {
+            **{
+                label: [r1(x["soc"] if i == 0 else traces[label][i]) for i in idx]
+                for label in ("planned", "typical")
+                if label in traces
+            },
             "expected": [r1(x["soc"] if i == 0 else tr[i][1]) for i in idx],
             "cautious": [
                 r1(x["soc"] if i == 0 else caut[i])
@@ -89,9 +99,11 @@ def surplus_gauges(x, c, p, budget_table, res=None, traces=None, detail=None):
             budget_table = table
     pv_exp = expected_pv_now(x, c, p)
     load = x.get("raw", 0) or 0
-    geyser = x.get("heater", 0) or 0
+    geyser = x["heater"] if x["heater"] > 300 else 0
     daylight = detail["source"] != "night"
-    pv_surplus = max(0, pv_exp - load - geyser) if daylight and detail["available"] else 0
+    pv_surplus = (
+        max(0, pv_exp - load - geyser) if daylight and detail["available"] else 0
+    )
     shape = active_shape(p)
     scale_max = int(c.get("pvPeak", max(max(shape) * 1.2, 6000)))
     inv_max = int(c.get("inverterLimit", 12000))
@@ -119,9 +131,9 @@ def surplus_gauges(x, c, p, budget_table, res=None, traces=None, detail=None):
             "min": 0,
             "max": inv_max,
             "meaning": (
-                "Average extra power over each window from forecast solar still to come today "
+                "Full-duration extra load respecting the morning target and inverter limit "
                 "(scaled by the learned factor), minus expected house load and the solar still "
-                "needed to top the battery up to its ceiling. Live PV does not limit it."
+                "needed to top the battery up to its ceiling. The budget accounts for curtailed solar at full charge."
             ),
             "detail": detail,
         },
@@ -139,30 +151,6 @@ def shape_payload(p):
     }
 
 
-def _forecast_potential(x, c, p, tr, start):
-    """Forecast (uncurtailed) PV for the first 15 trace minutes, keyed by index."""
-    shape = active_shape(p)
-    rise, sunset = x["sunrise"], x["sunset"]
-    day = start < 1440
-    remaining = 0.0
-    for t in range(start, 2160):
-        i = t - start
-        if t < 1440 and i >= 15 and rise <= t % 1440 + 0.5 < sunset:
-            remaining += shape[(t // 60) % 24] / 60
-    scale = min(1.6, max(0, (x.get("rem") or 0) * p.get("factor", 1) - (x.get("pv") or 0) * 0.25) / remaining) if remaining else 0
-    total = sum(v * max(0, min(60, sunset - 60 * h) - max(0, rise - 60 * h)) / 60 for h, v in enumerate(shape)) or 1
-    tomorrow = ((x.get("tom") if day else x.get("rem")) or 0) * p.get("factor", 1) / total
-    cap = c.get("pvPeak", 12000)
-    weather = c.get("weather", 100) / 100
-    out = {}
-    for i, row in enumerate(tr[:15]):
-        t = row[0]
-        light = rise <= t % 1440 + 0.5 < sunset
-        w = shape[(t // 60) % 24]
-        out[i] = 0 if not light else min(cap, w * (scale if t < 1440 else tomorrow) * weather)
-    return out
-
-
 def best_windows(x, c, p, now=None, traces=None, min_w=500, step=30):
     """Contiguous daylight blocks remaining today where forecast PV - load - geyser >= min_w."""
     if traces is None:
@@ -170,14 +158,8 @@ def best_windows(x, c, p, now=None, traces=None, min_w=500, step=30):
         calculate(x, c, p, trace=traces)
     tr = traces.get("expected") or []
     start = _start_axis(x)
-    # The first 15 minutes of the trace use live PV, which the MPPT throttles when the
-    # battery is full or the load is low. Best windows are about solar that is available,
-    # so use the forecast curve for those minutes instead.
-    pot = _forecast_potential(x, c, p, tr, start)
     blocks, cur = [], None
     for i, (t, _b, power, demand, heat, _spill) in enumerate(tr):
-        if i < 15 and i in pot:
-            power = pot[i]
         if t >= 1440 and start < 1440:
             break
         gross = power - demand - heat

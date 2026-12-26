@@ -2,6 +2,7 @@
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
 from . import DOMAIN
@@ -26,25 +27,26 @@ class OptionsFlowHandler(OptionsFlow):
     """Handle options for sensor assignment."""
 
     async def async_step_init(self, user_input=None):
+        engine = self.hass.data.get(DOMAIN, {}).get("forecast")
+        if not engine:
+            return self.async_abort(reason="unavailable")
+        errors = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
-        current = self.config_entry.options
-        schema = vol.Schema({
-            vol.Optional("load", default=current.get("load", "")): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
-            vol.Optional("pv", default=current.get("pv", "")): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
-            vol.Optional("soc", default=current.get("soc", "")): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
-            vol.Optional("grid", default=current.get("grid", "")): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
-            vol.Optional("heater", default=current.get("heater", "")): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor")
-            ),
-        })
-        return self.async_show_form(step_id="init", data_schema=schema)
+            try:
+                await engine.apply_settings(user_input, {}, self.revision)
+            except HomeAssistantError:
+                errors["base"] = "invalid_mapping"
+            else:
+                return self.async_create_entry(title="", data=user_input)
+        self.revision = engine.data.get("revision", 0)
+        schema = vol.Schema(
+            {
+                vol.Required(k, default=v): selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain="sun" if k == "sun" else "sensor"
+                    )
+                )
+                for k, v in engine.ids.items()
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

@@ -113,7 +113,9 @@ def test_throttled_pv_surplus_and_gauges():
     assert abs(st_curt["1h"] - st_full["1h"]) <= 300
 
     g_curt = V.surplus_gauges(x_curt, CFG, p, st_curt, res=r_curt, traces=tr_curt)
-    assert g_curt["pv_surplus_now"]["pv_expected_w"] > 3300  # from the remaining-today curve, not fpow/live PV
+    assert (
+        g_curt["pv_surplus_now"]["pv_expected_w"] > 3300
+    )  # from the remaining-today curve, not fpow/live PV
     assert g_curt["pv_surplus_now"]["pv_live_w"] == 900
     assert g_curt["budget"]["label"] == "Forecast surplus budget"
     # PV Surplus Now is forecast-based too: same with throttled or unthrottled live PV
@@ -166,7 +168,12 @@ def test_series_size_and_scenario_parity():
     res = M.calculate(x, CFG, p, trace=traces)
     s15 = V.build_series(x, CFG, p, NOW, res=res, traces=traces, step=15)
     assert s15 is not None
-    assert len(s15["t"]) == len(s15["soc"]["expected"]) == len(s15["soc"]["cautious"]) == len(s15["soc"]["optimistic"])
+    assert (
+        len(s15["t"])
+        == len(s15["soc"]["expected"])
+        == len(s15["soc"]["cautious"])
+        == len(s15["soc"]["optimistic"])
+    )
     assert abs(min(s15["soc"]["cautious"]) - res["cautious"]["low"]) < 1.0
     assert abs(min(s15["soc"]["optimistic"]) - res["optimistic"]["low"]) < 1.0
     payload_bytes = len(json.dumps(s15, separators=(",", ":")))
@@ -196,10 +203,13 @@ def test_predawn_series_timestamps_match_today():
     s = V.build_series(x, CFG, p, pre_now, step=15)
     assert s is not None
     assert s["t"][0] == int(pre_now.timestamp())
-    assert s["marks"]["sunrise"] == int(datetime(2026, 12, 24, 5, 0, tzinfo=M.ZONE).timestamp())
+    assert s["marks"]["sunrise"] == int(
+        datetime(2026, 12, 24, 5, 0, tzinfo=M.ZONE).timestamp()
+    )
 
 
 # ---- v3.7.2 forecast-based surplus ----
+
 
 def test_surplus_battery_full_low_load_throttled_pv_large_surplus():
     p = M.train({}, IDS, CFG, NOW)
@@ -220,7 +230,9 @@ def test_surplus_battery_full_low_load_throttled_pv_large_surplus():
 def test_surplus_late_afternoon_little_forecast_small():
     p = M.train({}, IDS, CFG, NOW)
     noon = M.surplus_table(make_x(minute=720, soc=95, pv=300, rem=12000), CFG, p)
-    late = M.surplus_table(make_x(minute=990, soc=95, pv=500, rem=1500, fpow=900), CFG, p)
+    late = M.surplus_table(
+        make_x(minute=990, soc=95, pv=500, rem=1500, fpow=900), CFG, p
+    )
     assert late["sunset"] == 0
     assert late["1h"] < noon["1h"]
     assert late["30m"] < noon["30m"]
@@ -249,7 +261,9 @@ def test_surplus_missing_forecast_graceful():
     g = V.surplus_gauges(x, CFG, p, st)
     assert g["budget"]["detail"]["source"] == "unavailable"
     # Remaining-today missing but forecast power now present: degrade to that forecast
-    st2, d2 = M.surplus_detail(make_x(minute=720, soc=95, pv=300, rem=0, fpow=3000), CFG, p)
+    st2, d2 = M.surplus_detail(
+        make_x(minute=720, soc=95, pv=300, rem=0, fpow=3000), CFG, p
+    )
     assert d2["source"] == "forecast_power_now" and st2["1h"] > 0
 
 
@@ -277,13 +291,16 @@ def test_surplus_units_average_watts():
 
 def test_what_if_removed():
     import inspect
+
     assert not hasattr(V, "what_if")
     params = inspect.signature(M.calculate).parameters
     assert "extra_at" not in params and "soc0" not in params
     root = ROOT
     for name in ("sensor.py", "services.yaml", "visuals.py", "www/solar-sentinel.js"):
         text = (root / name).read_text().lower()
-        assert "what_if" not in text and "whatif" not in text.replace("show_whatif", ""), name
+        assert "what_if" not in text and "whatif" not in text.replace(
+            "show_whatif", ""
+        ), name
 
 
 def test_partial_shape_marked_default_uses_default_shape():
@@ -291,12 +308,20 @@ def test_partial_shape_marked_default_uses_default_shape():
     part = [0, 0, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, 4000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     x = make_x(minute=720, soc=95, pv=300, raw=400, rem=12000, fpow=3300)
     base, _ = M.surplus_detail(x, CFG, dict(p, shape=None, shapeSource="default"), {})
-    partial, _ = M.surplus_detail(x, CFG, dict(p, shape=part, shapeSource="default"), {})
-    learned, _ = M.surplus_detail(x, CFG, dict(p, shape=part, shapeSource="learned"), {})
+    partial, _ = M.surplus_detail(
+        x, CFG, dict(p, shape=part, shapeSource="default"), {}
+    )
+    learned, _ = M.surplus_detail(
+        x, CFG, dict(p, shape=part, shapeSource="learned"), {}
+    )
     assert partial == base
     assert learned != base
-    assert M.active_shape(dict(p, shape=part, shapeSource="default")) == list(M.DEFAULT_SHAPE)
-    legacy = dict(p, shape=part); legacy.pop("shapeSource"); assert M.active_shape(legacy) == part
+    assert M.active_shape(dict(p, shape=part, shapeSource="default")) == list(
+        M.DEFAULT_SHAPE
+    )
+    legacy = dict(p, shape=part)
+    legacy.pop("shapeSource")
+    assert M.active_shape(legacy) == part
 
 
 def test_best_windows_ignore_throttled_live_pv():
@@ -309,3 +334,102 @@ def test_best_windows_ignore_throttled_live_pv():
         wins = V.best_windows(x, CFG, p, traces=tr)
         starts.append(wins[0]["start_min"] if wins else None)
     assert starts[0] == starts[1] == 660
+
+
+def _learned():
+    p = M.train({}, IDS, CFG, NOW)
+    return dict(p, base=675, home=[675] * 24, cycle=4500, heatAt=780, heaterW=3000)
+
+
+def test_v4_late_sunset_and_load_limits():
+    p = _learned()
+    x = make_x(minute=1070, sunset=1080, raw=1000, pv=1000, rem=500)
+    table, d = M.surplus_detail(x, CFG, p)
+    assert d["horizons"]["sunset"]["minutes"] == 10
+    assert table["1h"] == table["30m"] == 0
+    assert not M.can_run(x, CFG, p, 2000, 60)["ok"]
+    c = dict(CFG, inverterLimit=3000)
+    x = make_x(minute=780, raw=700, pv=5000, rem=20000, tom=30000)
+    assert M.surplus_table(x, c, p)["1h"] == 2300
+    assert not M.can_run(x, c, p, 2301, 60)["ok"]
+    assert M.can_run(x, c, p, 2300, 60)["ok"]
+    assert not M.can_run(x, c, p, -1, 60)["ok"]
+    assert not M.can_run(x, c, p, 1, 0.5)["ok"]
+    assert not M.can_run(make_x(minute=240, predawn=True), c, p, 200, 720)["ok"]
+
+
+def test_v4_every_offer_fits():
+    p = _learned()
+    for x in [
+        make_x(minute=840, raw=700, pv=700, rem=0, fpow=4000),
+        make_x(minute=780, raw=700, pv=5000, rem=20000, tom=30000),
+        make_x(minute=1070, sunset=1080, raw=1000, pv=1000, rem=500),
+        make_x(minute=600, soc=88, raw=900, pv=3600, used=0, rem=29000),
+        make_x(minute=850, raw=950, pv=4500, rem=12500, used=None),
+    ]:
+        table, d = M.surplus_detail(x, CFG, p)
+        for k, w in table.items():
+            if w:
+                n = d["horizons"][k]["minutes"]
+                assert M.can_run(x, CFG, p, w, n)["ok"]
+        if x["fpow"]:
+            tr = {}
+            M.calculate(x, CFG, p, trace=tr)
+            assert tr["expected"][15][2] == 4000 and table["1h"] > 0
+
+
+def test_v4_heat_and_charge_limits():
+    p = _learned()
+    x = make_x(minute=1200, soc=80, pv=0, rem=0)
+    done = M.calculate(x, CFG, p)
+    unknown = M.calculate(dict(x, used=None), CFG, p)
+    assert done["expected"]["low"] == unknown["expected"]["low"]
+    assert (
+        unknown["heat"]["uncertain"]
+        and unknown["cautious"]["low"] < done["cautious"]["low"]
+    )
+    assert M.heating(dict(x, used=401), p)["remaining"] == 4099
+    x = make_x(minute=780, raw=700, heater=3000, pv=3000, used=500, soc=80)
+    assert not M.time_to_full(x, CFG, M.calculate(x, CFG, p))["charging"]
+    x = make_x(minute=720, soc=50, raw=700, pv=5000, rem=25000)
+    assert M.calculate(x, dict(CFG, chargeLimit=1000), p)["expected"]["one"] < 55
+
+
+def test_v4_shape_coverage_and_window_consistency():
+    midnight = NOW.replace(hour=0)
+    rows = {IDS["pv"]: [], IDS["soc"]: []}
+    for d in (1, 2, 3):
+        for h in (0, 1, 2, 3, 4, 21, 22, 23, 12):
+            start = (midnight - timedelta(days=d) + timedelta(hours=h)).timestamp()
+            rows[IDS["pv"]].append(dict(start=start, mean=500 if h == 12 else 0))
+            rows[IDS["soc"]].append(dict(start=start, max=60))
+    assert M.train(rows, IDS, CFG, NOW)["shapeSource"] == "default"
+    wins = V.best_windows(
+        make_x(minute=940, sunset=1080, pv=700, rem=7000), CFG, _learned()
+    )
+    assert wins and all(w["min_surplus_w"] <= w["avg_surplus_w"] for w in wins)
+
+
+def test_v4_night_scoring_and_bounded_calibration():
+    import importlib
+
+    learning = importlib.import_module("solar_sentinel_testpkg.learning")
+    x = make_x(minute=1320, soc=80, pv=0, rem=0, raw=1500)
+    tr = {}
+    p = _learned()
+    result = M.calculate(x, CFG, p, trace=tr)
+    assert tr["typical"][359] > tr["expected"][359][1]
+    data = {}
+    for day in range(9):
+        for offset in range(841):
+            current = dict(
+                x, minute=(1320 + offset) % 1440, soc=70, grid=150 if day == 0 else 0
+            )
+            learning.overnight(data, day * 1440 + offset, current, result, tr, p)
+        if day == 6:
+            assert learning.adjustment(data, CFG) == 0
+    report = learning.report(data)
+    assert report["total"] == 9 and report["samples"] == 8
+    assert report["typicalRise"]["n"] == 8 and report["expectedLow"]["n"] == 8
+    assert -150 <= learning.adjustment(data, CFG) < 0
+    assert learning.adjustment(data, dict(CFG, adaptive=False)) == 0

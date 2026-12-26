@@ -17,6 +17,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY, VERSION
+from .learning import adjustment, overnight, report
 from .model import (
     DEFAULT_IDS,
     DEFAULTS,
@@ -26,7 +27,6 @@ from .model import (
     filtered,
     load_banner,
     night_load_avg,
-    recommended_actions,
     scores,
     solar_vs_forecast,
     solar_waste_est,
@@ -95,7 +95,11 @@ def midnight_energy(hass, eid, now):
     return value(arr[0], "Wh") if arr else None
 
 
-def inputs(hass, ids, now, baseline):
+def inputs(hass, ids, now, baseline, cache=None):
+    cache = cache if cache is not None else {}
+    notes = []
+    sun_missing = False
+
     def get(k):
         return hass.states.get(ids[k])
 
@@ -118,17 +122,37 @@ def inputs(hass, ids, now, baseline):
             raise ValueError(name)
 
     def event(k, attr):
+        nonlocal sun_missing
+        # Sun state, attributes and standalone timestamp sensors can update in
+        # different HA ticks. Determine day/night from the next two events.
         for iso in (
             get(k).state if get(k) else None,
             get("sun").attributes.get(attr) if get("sun") else None,
         ):
             try:
                 d = datetime.fromisoformat(iso)
+                if d.tzinfo is None:
+                    continue
+                d = d.astimezone(ZONE)
             except (ValueError, TypeError):
                 continue
-            if d.tzinfo and now < d < now + timedelta(hours=25):
-                return d.astimezone(ZONE)
-        raise ValueError("Sun events")
+            if d and now < d < now + timedelta(hours=25):
+                cache[k] = [d.timestamp(), now.timestamp()]
+                return d
+        saved = cache.get(k)
+        if saved and now.timestamp() - saved[1] < 36 * 3600:
+            d = datetime.fromtimestamp(saved[0], ZONE)
+            while d <= now:
+                d += timedelta(days=1)
+            notes.append("Sun times updating · using the last available time.")
+            return d
+        # No initial timestamps. Keep a conservative battery-only trajectory.
+        sun_missing = True
+        notes.append("Sun events unavailable · solar excluded until readings return.")
+        d = now.replace(
+            hour=6 if k == "rise" else 18, minute=0, second=0, microsecond=0
+        )
+        return d if d > now else d + timedelta(days=1)
 
     soc = num("soc", "%")
     load = num("load")
@@ -136,30 +160,41 @@ def inputs(hass, ids, now, baseline):
     must(valid(soc) and 0 <= soc <= 100 and fresh("soc", 10), "Battery level")
     must(valid(load) and 0 <= load <= 50000 and fresh("load", 10), "Household load")
     # Geyser is optional — use 0 if unavailable
-    if not (valid(heater) and 0 <= heater <= min(15000, load + 500)):
+    heater_known = (
+        valid(heater) and 0 <= heater <= min(15000, load + 500) and fresh("heater", 15)
+    )
+    if not heater_known:
+        notes.append("Geyser power unavailable · using household load.")
         heater = 0
     rise = event("rise", "next_rising")
     sunset = event("set", "next_setting")
     daytime = sunset < rise
     pv = num("pv")
-    if pv is None or pv < 0 or (daytime and pv > 0 and not fresh("pv", 15)):
+    pv_known = valid(pv) and 0 <= pv < 50000 and fresh("pv", 15)
+    if not pv_known:
         vals = [num(k) for k in ("pv1", "pv2")]
         pv = (
             sum(vals)
             if all(
-                valid(v) and v >= 0 and (not v or fresh(k, 15))
+                valid(v) and v >= 0 and fresh(k, 15)
                 for k, v in zip(("pv1", "pv2"), vals)
             )
             else None
         )
-    if not daytime and pv is None:
+        pv_known = valid(pv) and 0 <= pv < 50000
+    if not daytime:
         pv = 0
-    must(valid(pv) and 0 <= pv < 50000, "Solar power")
-    grid = num("grid")
-    sg = num("signedGrid")
+        pv_known = True
+    elif not pv_known:
+        pv = 0
+        notes.append("Solar power unavailable · using forecast only.")
+    grid = num("grid") if fresh("grid", 10) else None
+    sg = num("signedGrid") if fresh("signedGrid", 10) else None
     if grid is None and sg is not None:
         grid = max(0, -sg)
-    meter = num("energy", "Wh")
+    if grid is None:
+        notes.append("Grid import unknown.")
+    meter = num("energy", "Wh") if fresh("energy", 60) else None
     used = (
         meter - baseline
         if valid(baseline) and valid(meter) and 0 <= meter - baseline < 30000
@@ -177,7 +212,24 @@ def inputs(hass, ids, now, baseline):
     if not (valid(fpow) and 0 <= fpow < 50000 and fresh("forecastPower", 120)):
         fpow = None
 
+    if used is None:
+        if not heater_known:
+            notes = [msg for msg in notes if not msg.startswith("Geyser power")]
+            notes.append(
+                "Geyser offline · using household load and any available history."
+            )
+        else:
+            notes.append("Geyser meter unavailable · daily energy estimated.")
+    if sun_missing:
+        fpow = None
     return {
+        "meter_known": meter is not None,
+        "pv_known": pv_known,
+        "heater_known": heater_known,
+        "notes": list(dict.fromkeys(notes)),
+        "sun_missing": sun_missing,
+        "rise_ts": int(rise.timestamp()),
+        "set_ts": int(sunset.timestamp()),
         "raw": load - min(load, heater) if heater > 300 else load,
         "soc": soc,
         "pv": pv,
@@ -189,8 +241,8 @@ def inputs(hass, ids, now, baseline):
         "predawn": not daytime and now.date() == rise.date(),
         "sunrise": clock(rise),
         "sunset": clock(sunset),
-        "rem": solar("remaining"),
-        "tom": solar("tomorrow"),
+        "rem": 0 if sun_missing else solar("remaining"),
+        "tom": 0 if sun_missing else solar("tomorrow"),
     }
 
 
@@ -208,19 +260,37 @@ async def async_setup_entry(hass, entry, async_add_entities):
     store = Store(hass, 1, KEY)
     data = await store.async_load() or {}
     dev = _device_info(entry.entry_id)
+    if not data.get("ids") and entry.options:
+        candidate = {
+            **DEFAULT_IDS,
+            **{k: v for k, v in entry.options.items() if k in DEFAULT_IDS and v},
+        }
+        validate(candidate, DEFAULTS)
+        data["ids"] = candidate
     forecast = Forecast(store, data, dev)
-    async_add_entities([
-        forecast,
-        SurplusSensor(forecast, "next_hour", "Surplus Next Hour", "W", dev),
-        SurplusSensor(forecast, "sunset", "Surplus Until Sunset", "W", dev),
-        GaugeSensor(
-            forecast, "pv_surplus_now", "PV Surplus Now", "solar_sentinel_pv_surplus_now", dev
-        ),
-        GaugeSensor(
-            forecast, "spare_1h", "Spare Solar Next Hour", "solar_sentinel_spare_next_hour", dev
-        ),
-        GridTimeSensor(forecast, dev),
-    ])
+    hass.data[DOMAIN]["forecast"] = forecast
+    async_add_entities(
+        [
+            forecast,
+            SurplusSensor(forecast, "next_hour", "Surplus Next Hour", "W", dev),
+            SurplusSensor(forecast, "sunset", "Surplus Until Sunset", "W", dev),
+            GaugeSensor(
+                forecast,
+                "pv_surplus_now",
+                "PV Surplus Now",
+                "solar_sentinel_pv_surplus_now",
+                dev,
+            ),
+            GaugeSensor(
+                forecast,
+                "spare_1h",
+                "Spare Solar Next Hour",
+                "solar_sentinel_spare_next_hour",
+                dev,
+            ),
+            GridTimeSensor(forecast, dev),
+        ]
+    )
 
 
 class Forecast(SensorEntity):
@@ -245,6 +315,7 @@ class Forecast(SensorEntity):
         self.midnight = None
         self.baseline = None
         self._last_inputs = None
+        self.snapshot = None
         self._attr_native_value = None
         self._attr_extra_state_attributes = {}
 
@@ -259,11 +330,12 @@ class Forecast(SensorEntity):
 
     async def async_will_remove_from_hass(self):
         self.closed = True
+        self.snapshot = None
         for svc in ("configure", "can_run"):
             if self.hass.services.has_service(DOMAIN, svc):
                 self.hass.services.async_remove(DOMAIN, svc)
         async with self.lock:
-            await self.store.async_save(self.data)
+            await self.store.async_save(self.durable())
         await super().async_will_remove_from_hass()
 
     async def configure(self, call):
@@ -271,31 +343,89 @@ class Forecast(SensorEntity):
         user = await self.hass.auth.async_get_user(uid) if uid else None
         if not user or not user.is_admin:
             raise HomeAssistantError("Administrator access required")
-        ids = call.data.get("entities")
-        settings = call.data.get("settings")
-        try:
-            validate(ids, settings)
-        except ValueError as e:
-            raise HomeAssistantError(str(e)) from e
-        merged = {**DEFAULTS, **settings}
+        await self.apply_settings(
+            call.data.get("entities"),
+            call.data.get("settings"),
+            call.data.get("revision"),
+        )
+
+    def durable(self):
+        return {
+            k: self.data[k]
+            for k in (
+                "ids",
+                "settings",
+                "profile",
+                "training",
+                "scores",
+                "pending",
+                "next",
+                "revision",
+                "night",
+                "overnight",
+                "nights",
+                "meter",
+                "sun_cache",
+            )
+            if k in self.data
+        }
+
+    async def apply_settings(self, ids, settings, revision=None):
         async with self.lock:
             if self.closed:
                 raise HomeAssistantError("Engine stopped")
-            if self.ids != ids:
-                # Preserve completed scores. A changed sensor selection starts a new forecast.
-                self.data = {"scores": self.data.get("scores", [])}
-                self.samples = []
-                self.next_meter = 0
-                self.midnight = None
-            elif self.settings != merged:
-                self.data.pop("pending", None)
-                self.data.pop("next", None)
-            self.ids = dict(ids)
-            self.settings = merged
-            self.data.update(ids=self.ids, settings=self.settings)
-            self.next_train = 0
-            await self.store.async_save(self.data)
+            current = self.data.get("revision", 0)
+            if revision is not None and revision != current:
+                raise HomeAssistantError(
+                    "Settings changed on another device. Reload and try again."
+                )
+            try:
+                if not isinstance(settings, dict) or not isinstance(ids, dict):
+                    raise ValueError("Missing settings")
+                merged = {**self.settings, **settings}
+                ids = {**self.ids, **ids}
+                validate(ids, merged)
+            except ValueError as exc:
+                raise HomeAssistantError(str(exc)) from exc
+            if ids == self.ids and merged == self.settings and current:
+                return
+            data = dict(ids=ids, settings=merged, revision=current + 1)
+            if all(
+                ids[k] == self.ids[k] for k in ("heater", "energy")
+            ) and self.data.get("meter"):
+                data["meter"] = self.data["meter"]
+            if ids == self.ids:
+                for k in ("profile", "sun_cache"):
+                    if k in self.data:
+                        data[k] = self.data[k]
+            await self.store.async_save(data)
+            self.ids, self.settings, self.data = ids, merged, data
+            self.samples = []
+            self.midnight = None
+            self.next_meter = self.next_train = 0
+            self.invalidate()
         await self.tick()
+
+    def invalidate(self):
+        self.snapshot = self._last_inputs = None
+        self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
+            "v": 5,
+            "ts": None,
+            "series": None,
+        }
+        self.data = self.durable()
+        for k in ("pending", "next", "overnight"):
+            self.data.pop(k, None)
+
+    def active(self):
+        snap = self.snapshot
+        if (
+            self.closed
+            or not snap
+            or not 0 <= datetime.now(UTC).timestamp() - snap[0] <= 125
+        ):
+            return None
+        return snap
 
     async def tick(self, _event=None):
         if self.lock.locked() or self.closed:
@@ -307,18 +437,21 @@ class Forecast(SensorEntity):
                 await self.process()
             except Exception:
                 _LOGGER.exception("Forecast update failed")
+                self.invalidate()
                 self.publish("Update failed", None, None)
 
     async def can_run_service(self, call):
         """Check if a load can run without missing the morning target."""
-        watts = call.data.get("watts", 0)
-        minutes = call.data.get("minutes", 60)
-        x = self._last_inputs
-        if not x:
-            return
-        result = await self.hass.async_add_executor_job(
-            can_run, x, self.settings, self.data.get("profile", {}), watts, minutes
-        )
+        snap = self.active()
+        result = {"ok": False, "message": "Forecast unavailable"}
+        if snap:
+            _, x, c, p = snap
+            checked = await self.hass.async_add_executor_job(
+                can_run, x, c, p, call.data.get("watts"), call.data.get("minutes", 60)
+            )
+            if self.active() is snap:
+                result = checked
+        result["request_id"] = call.data.get("request_id")
         self.hass.bus.async_fire("solar_sentinel_can_run", result)
 
     def publish(self, status, forecast, x):
@@ -327,7 +460,10 @@ class Forecast(SensorEntity):
         profile = self.data.get("profile") or {}
         engine = {
             "version": 2,
-            "v": 4,
+            "v": 5,
+            "revision": self.data.get("revision", 0),
+            "inputs": x,
+            "overnight": report(self.data),
             "status": status,
             "ts": int(datetime.now(UTC).timestamp()),
             "settings": self.settings,
@@ -349,7 +485,6 @@ class Forecast(SensorEntity):
             "time_to_full": self.data.get("time_to_full"),
             "night_load": self.data.get("night_load"),
             "solar_compare": self.data.get("solar_compare"),
-            "actions": self.data.get("actions"),
             "raw": x["raw"] if x else None,
             "steady": x["steady"] if x else None,
             "used": x["used"] if x else None,
@@ -370,7 +505,9 @@ class Forecast(SensorEntity):
                 self.data["training"] = (
                     (
                         "Ready"
-                        if any(n >= 5 for n in stats["counts"])
+                        if all(n >= 5 for n in stats["counts"])
+                        and stats["nights"] >= 5
+                        and stats["solarDays"] >= 3
                         else "Building hourly profile"
                     )
                     if ok
@@ -408,69 +545,132 @@ class Forecast(SensorEntity):
             self.baseline = baseline
             self.next_meter = ts + (86400 if baseline is not None else 900)
         try:
-            x = inputs(self.hass, self.ids, now, self.baseline)
+            x = inputs(
+                self.hass,
+                self.ids,
+                now,
+                self.baseline,
+                self.data.setdefault("sun_cache", {}),
+            )
         except ValueError as e:
             self.samples = []
-            self._last_inputs = None
-            self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
-                "v": 4, "ts": None, "series": None
-            }
-            self.data.pop("pending", None)
-            self.data.pop("next", None)
-            self.store.async_delay_save(lambda: self.data, 15)
+            self.invalidate()
+            self.store.async_delay_save(self.durable, 15)
             self.publish("Check " + str(e), None, None)
             return
+        meter = self.data.get("meter", {})
+        if meter.get("date") != now.date().isoformat():
+            meter = {}
+        # Retain measured progress across restarts. Integrate observed power
+        # only across consecutive samples while the cumulative meter is down.
+        previous = meter.get("used")
+        gap = minute - meter.get("minute", minute)
+        if (
+            not x["heater_known"]
+            and gap == 1
+            and previous is not None
+            and x["used"] is not None
+        ):
+            inferred = (x["used"] - previous) * 60
+            if 300 < inferred <= min(15000, x["raw"]):
+                x["heater"] = inferred
+                x["raw"] -= inferred
+        if x["used"] is None or (previous is not None and x["used"] < previous - 50):
+            increment = meter.get("power", 0) * gap / 60 if 0 < gap <= 2 else 0
+            if previous is not None or increment:
+                x["used"] = (previous or 0) + increment
+            x["meter_estimated"] = True
+        self.data["meter"] = dict(
+            date=now.date().isoformat(),
+            used=x["used"],
+            minute=minute,
+            power=x["heater"],
+        )
         self.samples, x["steady"] = filtered(self.samples, minute, x["raw"])
-        self._last_inputs = x
+        profile = dict(
+            self.data["profile"], nightAdjustment=adjustment(self.data, self.settings)
+        )
+        self.data["profile"] = profile
+        x["heating_unbounded"] = (
+            not x["heater_known"]
+            and not profile["cycle"]
+            and not x["meter_known"]
+            and x["used"] is None
+        )
+        if x["heating_unbounded"]:
+            x["notes"].append("No heating history · extra load checks unavailable.")
+        if not x["tom"] and not x["predawn"]:
+            x["notes"].append("No solar assumed tomorrow.")
+        if not x["rem"] and (x["predawn"] or x["set_ts"] < x["rise_ts"]):
+            x["notes"].append(
+                "Solar remaining unknown · using current forecast power."
+                if x["fpow"] and not x["predawn"]
+                else "No remaining solar forecast."
+            )
 
-        profile = self.data["profile"]
+        night_data = {k: self.data[k] for k in ("revision", "nights") if k in self.data}
+        if "overnight" in self.data:
+            night_data["overnight"] = dict(self.data["overnight"])
 
         def _compute_all():
             traces = {}
             fc = calculate(x, self.settings, profile, trace=traces)
-            budget, surplus_info = surplus_detail(x, self.settings, profile, trace=traces)
-            gauges = surplus_gauges(x, self.settings, profile, budget, res=fc, traces=traces, detail=surplus_info)
+            budget, surplus_info = surplus_detail(
+                x, self.settings, profile, trace=traces
+            )
+            gauges = surplus_gauges(
+                x,
+                self.settings,
+                profile,
+                budget,
+                res=fc,
+                traces=traces,
+                detail=surplus_info,
+            )
             windows = best_windows(x, self.settings, profile, now=now, traces=traces)
-            s15 = build_series(x, self.settings, profile, now, res=fc, traces=traces, step=15)
-            s10 = build_series(x, self.settings, profile, now, res=fc, traces=traces, step=10)
+            s15 = build_series(
+                x, self.settings, profile, now, res=fc, traces=traces, step=15
+            )
+            s10 = build_series(
+                x, self.settings, profile, now, res=fc, traces=traces, step=10
+            )
+            overnight(night_data, minute, x, fc, traces, profile)
             return fc, budget, gauges, windows, s15, s10, surplus_info
 
-        forecast, budget, gauges, windows, s15, s10, surplus_info = (
-            await self.hass.async_add_executor_job(_compute_all)
-        )
+        (
+            forecast,
+            budget,
+            gauges,
+            windows,
+            s15,
+            s10,
+            surplus_info,
+        ) = await self.hass.async_add_executor_job(_compute_all)
+        self.data.pop("overnight", None)
+        self.data.update(night_data)
         track(self.data, minute, x["soc"], x["grid"], forecast["expected"])
 
         self.data["surplus_table"] = budget
         self.data["surplus_detail"] = surplus_info
-        self.data["gauges"] = gauges
+        self.data["gauges"] = {k: v for k, v in gauges.items() if k != "budget"}
         self.data["windows"] = windows
         self.data["series_compact"] = s15
+        self.data.update(
+            load_banner=load_banner(x, profile),
+            waste=solar_waste_est(x, profile, self.settings),
+            tomorrow=tomorrow_outlook(x, profile, self.settings, forecast),
+            time_to_full=time_to_full(x, self.settings, forecast),
+            night_load=night_load_avg(profile),
+            solar_compare=solar_vs_forecast(x, profile, self.settings),
+        )
+        self._last_inputs = x
+        self.snapshot = (ts, x, self.settings, profile)
         self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
-            "v": 4,
-            "ts": int(datetime.now(UTC).timestamp()),
+            "v": 5,
+            "ts": ts,
             "series": s10,
         }
-
-        try:
-            self.data["load_banner"] = load_banner(x, profile)
-            self.data["waste"] = solar_waste_est(x, profile, self.settings)
-            self.data["tomorrow"] = tomorrow_outlook(x, profile, self.settings)
-            self.data["time_to_full"] = time_to_full(x, self.settings)
-            self.data["night_load"] = night_load_avg(profile)
-            self.data["solar_compare"] = solar_vs_forecast(x, profile)
-            self.data["actions"] = recommended_actions(x, self.settings, profile)
-        except Exception:
-            _LOGGER.warning("Secondary analytics failed", exc_info=True)
-
-        # Persist only durable state (not transient series/gauges)
-        def _persist():
-            return {
-                k: self.data[k]
-                for k in ("ids", "settings", "profile", "training", "scores", "pending", "next")
-                if k in self.data
-            }
-
-        self.store.async_delay_save(_persist, 15)
+        self.store.async_delay_save(self.durable, 15)
         self.publish("Running", forecast, x)
 
 
@@ -502,7 +702,9 @@ class SurplusSensor(SensorEntity):
         self._update()
 
     def _update(self):
-        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get(
+            "engine", {}
+        )
         if engine.get("status") != "Running":
             if self._attr_native_value is not None:
                 self._attr_native_value = None
@@ -544,7 +746,9 @@ class GaugeSensor(SensorEntity):
         self._update()
 
     def _update(self):
-        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get(
+            "engine", {}
+        )
         if engine.get("status") != "Running":
             if self._attr_native_value is not None:
                 self._attr_native_value = None
@@ -583,7 +787,9 @@ class GridTimeSensor(SensorEntity):
         self._update()
 
     def _update(self):
-        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get("engine", {})
+        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get(
+            "engine", {}
+        )
         result = engine.get("result") or {}
         expected = result.get("expected") or {}
         val = expected.get("grid")

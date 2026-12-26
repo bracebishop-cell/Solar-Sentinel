@@ -1,1 +1,62 @@
-{"title":"Solar Sentinel","config":{"step":{"user":{"title":"Start Solar Sentinel","description":"Run local forecasts every minute using your inverter, solar and geyser readings. Open Solar Sentinel Settings after setup to sync your sensors and prediction settings."}},"abort":{"already_configured":"Solar Sentinel is already running."}},"services":{"configure":{"name":"Sync forecasting settings","description":"Apply the dashboard’s selected inputs to the local forecast engine. Requires administrator access.","fields":{"entities":{"name":"Sensor assignments"},"settings":{"name":"Prediction settings"}}}}}
+{
+  "title": "Solar Sentinel",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Start Solar Sentinel",
+        "description": "Forecast locally each minute. Save shared sensors and prediction settings in the Solar Sentinel card."
+      }
+    },
+    "abort": {
+      "already_configured": "Solar Sentinel is already running."
+    }
+  },
+  "services": {
+    "configure": {
+      "name": "Sync forecasting settings",
+      "description": "Apply the dashboard\u2019s selected inputs to the local forecast engine. Requires administrator access.",
+      "fields": {
+        "entities": {
+          "name": "Sensor assignments"
+        },
+        "settings": {
+          "name": "Prediction settings"
+        },
+        "revision": {
+          "name": "Expected settings revision"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Shared sensor assignments",
+        "description": "Saves to the same forecast used by every dashboard. Optional sensors may be unavailable.",
+        "data": {
+          "load": "Household power",
+          "pv": "Total solar",
+          "heater": "Geyser power",
+          "energy": "Geyser energy",
+          "grid": "Grid import",
+          "signedGrid": "Signed grid",
+          "soc": "Battery level",
+          "rise": "Sunrise",
+          "set": "Sunset",
+          "sun": "Sun",
+          "pv1": "Solar input 1",
+          "pv2": "Solar input 2",
+          "remaining": "Remaining today",
+          "tomorrow": "Tomorrow",
+          "forecastPower": "Forecast power now"
+        }
+      }
+    },
+    "error": {
+      "invalid_mapping": "Settings changed or assignments conflict. Check the refreshed values."
+    },
+    "abort": {
+      "unavailable": "Start the integration before editing settings."
+    }
+  }
+}

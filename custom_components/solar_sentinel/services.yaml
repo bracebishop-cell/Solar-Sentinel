@@ -8,6 +8,12 @@ configure:
       required: true
       selector:
         object: {}
+    revision:
+      selector:
+        number:
+          min: 0
+          max: 999999
+          mode: box
 
 can_run:
   name: Check if load fits morning target (event)
@@ -28,3 +34,7 @@ can_run:
           min: 1
           max: 720
           unit_of_measurement: min
+    request_id:
+      name: Request ID
+      selector:
+        text: {}

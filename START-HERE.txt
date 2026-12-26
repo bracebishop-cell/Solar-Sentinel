@@ -1,12 +1,8 @@
-SOLAR SENTINEL 3.7.4
-Local battery forecasting • HACS ready • South Africa
+Solar Sentinel 4.0.0 for Home Assistant
 
-QUICK START
+1. Install or update the integration with HACS. For manual installation copy the complete custom_components/solar_sentinel folder into /config/custom_components/.
+2. Restart Home Assistant. Add Solar Sentinel under Devices & services if this is a new installation.
+3. Refresh your browser or reopen the phone app. The dashboard card type is custom:solar-sentinel.
+4. In Settings, check shared assignments, battery capacity, charge limit and inverter power. Save once in Home Assistant.
 
-1. In HACS: Custom repositories -> add https://github.com/bracebishop-cell/Solar-Sentinel (Category: Integration).
-2. Install Solar Sentinel and restart Home Assistant.
-3. Settings -> Devices & services -> Add integration -> Solar Sentinel.
-4. Hard-refresh your browser and add a dashboard card: type: custom:solar-sentinel
-
-The card is served automatically from /solar_sentinel_static/solar-sentinel.js.
-The integration stays fully local. No external API keys required beyond Forecast.Solar or Solcast if you already use one.
+The card needs the v4 integration. Existing engine settings are retained. Re-enter any edits that were only saved in the old browser. Daily heating remains under your existing controls.

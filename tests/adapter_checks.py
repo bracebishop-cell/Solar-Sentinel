@@ -1,0 +1,259 @@
+import asyncio
+import json
+import sys
+import types
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+
+def mod(name, **attrs):
+    obj = types.ModuleType(name)
+    obj.__dict__.update(attrs)
+    sys.modules[name] = obj
+    return obj
+
+
+class Clock(datetime):
+    clock = datetime(2026, 12, 22, 7, tzinfo=UTC)
+
+    @classmethod
+    def now(cls, tz):
+        return cls.clock.astimezone(tz)
+
+
+class Entity:
+    async def async_added_to_hass(self):
+        pass
+
+    def async_on_remove(self, fn):
+        self.remove = fn
+
+    def async_write_ha_state(self):
+        self.last = json.loads(json.dumps(self._attr_extra_state_attributes["engine"]))
+
+    async def async_will_remove_from_hass(self):
+        self.remove()
+
+
+class Store:
+    async def async_save(self, data):
+        self.value = json.loads(json.dumps(data))
+
+    def async_delay_save(self, cb, delay):
+        self.value = json.loads(json.dumps(cb()))
+
+
+class Error(Exception):
+    pass
+
+
+def reg(h, fn, delay):
+    assert delay == timedelta(minutes=1)
+    h.cb = fn
+    return lambda: setattr(h, "cb", None)
+
+
+def stat(h, start, end, ids, period, units, types):
+    assert len(ids) == 5 and period == "hour" and units == {"power": "W"}
+    result = {id: [] for id in ids}
+    for i in range(360):
+        t = datetime(2026, 12, 22, 4, tzinfo=UTC) - timedelta(hours=i + 1)
+        for key, v in [
+            ("pv", 2000),
+            ("load", 840),
+            ("heater", 3000 if t.hour == 11 else 0),
+            ("forecastPower", 2500),
+            ("soc", 60),
+        ]:
+            result[m.DEFAULT_IDS[key]].append(
+                dict(start=t.timestamp(), mean=v, min=max(0, v - 10), max=v + 10)
+            )
+    return result
+
+
+mod("homeassistant")
+mod("homeassistant.helpers")
+mod("homeassistant.components")
+mod("homeassistant.const", Platform=NS(SENSOR="sensor"))
+
+mod("homeassistant.helpers.storage", Store=Store)
+mod("homeassistant.components.sensor", SensorEntity=Entity)
+mod("homeassistant.helpers.event", async_track_time_interval=reg)
+mod("homeassistant.exceptions", HomeAssistantError=Error)
+mod(
+    "homeassistant.components.recorder",
+    get_instance=lambda h: h,
+    history=NS(
+        get_significant_states=lambda h, a, b, ids, **kw: {ids[0]: [h.states[ids[0]]]}
+    ),
+)
+mod("homeassistant.components.recorder.statistics", statistics_during_period=stat)
+pkg = mod(
+    "solar_sentinel",
+    DOMAIN="solar_sentinel",
+    KEY="solar_sentinel.engine",
+    VERSION="4.0.0",
+)
+pkg.__path__ = [str(Path("custom_components/solar_sentinel").absolute())]
+mod("homeassistant.helpers.device_registry", DeviceInfo=dict)
+mod(
+    "homeassistant.components.sensor",
+    SensorEntity=Entity,
+    SensorDeviceClass=NS(DURATION="duration", POWER="power"),
+    SensorStateClass=NS(MEASUREMENT="measurement"),
+)
+from solar_sentinel import sensor as m
+
+m.datetime = Clock
+
+
+class HA:
+    def __init__(self):
+        self.states = {}
+        self.reg = {}
+        self.auth = self
+        self.services = self
+
+    def async_register(self, domain, name, fn):
+        self.reg[(domain, name)] = fn
+
+    def async_remove(self, domain, name):
+        self.reg.pop((domain, name))
+
+    async def async_add_executor_job(self, fn, *args):
+        return fn(*args)
+
+    def async_create_task(self, coro):
+        self.task = asyncio.create_task(coro)
+
+    async def async_get_user(self, uid):
+        return NS(is_admin=uid == "owner")
+
+    def sample(self):
+        for k, v, u in [
+            ("soc", 64, "%"),
+            ("load", 0.85, "kW"),
+            ("pv", 2450, "W"),
+            ("heater", 0, "W"),
+            ("energy", 401, "kWh"),
+            ("remaining", 25, "kWh"),
+            ("tomorrow", 21, "kWh"),
+            ("rise", "2026-12-23T02:51:00Z", None),
+            ("set", "2026-12-22T16:52:00Z", None),
+            ("grid", 0, "W"),
+        ]:
+            self.states[m.DEFAULT_IDS[k]] = NS(
+                state=str(v),
+                attributes={"unit_of_measurement": u},
+                last_updated=Clock.clock,
+            )
+
+
+async def fixtures():
+    h = HA()
+    h.data = {}
+    store = Store()
+    events = []
+    h.bus = NS(async_fire=lambda k, v: events.append(v))
+    s = m.Forecast(
+        store, dict(settings=dict(goal=28, inverterLimit=5000, pvPeak=6000)), {}
+    )
+    s.hass = h
+    records = []
+    for minute in [290, 291, 292, 540, 1131, 1132, 1133, 1134]:
+        day = datetime(2026, 12, 22, tzinfo=m.ZONE)
+        Clock.clock = day + timedelta(minutes=minute)
+        h.sample()
+
+        def iso(n):
+            return (day + timedelta(minutes=n)).isoformat()
+
+        for k in ["heater", "energy"]:
+            h.states.pop(s.ids[k], None)
+        h.states[s.ids["rise"]].state = iso(291 if minute <= 291 else 1731)
+        h.states[s.ids["set"]].state = iso(1132 if minute <= 1132 else 2572)
+        h.states[s.ids["sun"]] = NS(
+            state="above_horizon" if 292 < minute <= 1133 else "below_horizon",
+            attributes={},
+        )
+        if minute >= 1132 or minute < 291:
+            h.states[s.ids["pv"]].state = "0"
+        if minute == 290:
+            await s.async_added_to_hass()
+            await h.task
+        else:
+            await s.tick()
+        assert s.last["status"] == "Running", s.last["status"]
+        assert s.last["inputs"]["heater_known"] is False
+        assert s.last["series"]["soc"]["expected"]
+        records.append(s.last)
+    # Simulate individual sensors returning unavailable, and no Sun history
+    for offline in ("heater", "energy", "both"):
+        h.sample()
+        for key in ("heater", "energy"):
+            if offline in (key, "both"):
+                h.states[s.ids[key]].state = "unavailable"
+        await s.tick()
+        assert s.last["status"] == "Running" and s.last["series"]
+    for k in ("sun", "rise", "set"):
+        h.states.pop(s.ids[k], None)
+    s.data.pop("sun_cache", None)
+    await s.tick()
+    assert s.last["status"] == "Running" and s.last["inputs"]["sun_missing"]
+    assert all(w == 0 for w in s.last["series"]["pv_w"])
+    h.sample()
+    assert records[1]["inputs"]["predawn"] is False
+    assert records[-3]["inputs"]["rise_ts"] < records[-3]["inputs"]["set_ts"]
+    assert records[-3]["surplus_table"]["1h"] == 0
+    call = NS(
+        context=NS(user_id="other"),
+        data={"entities": {}, "settings": {"goal": 31}, "revision": 0},
+    )
+    try:
+        await s.configure(call)
+        raise AssertionError()
+    except Error:
+        pass
+    call.context.user_id = "owner"
+    await s.configure(call)
+    assert s.settings["goal"] == 31 and s.settings["inverterLimit"] == 5000
+    assert m.Forecast(store, store.value, {}).settings["pvPeak"] == 6000
+    records.append(s.last)
+    try:
+        await s.configure(call)
+        raise AssertionError()
+    except Error:
+        pass
+    del h.states[s.ids["soc"]]
+    await s.tick()
+    assert s.last["status"] == "Check Battery level" and not s.last["series"]
+    await s.can_run_service(NS(data={"watts": 500, "minutes": 60, "request_id": "a"}))
+    assert events[-1]["ok"] is False and events[-1]["request_id"] == "a"
+    h.sample()
+    await s.tick()
+    assert s.active()
+
+    async def fail():
+        raise RuntimeError("injected")
+
+    s.process = fail
+    import logging
+
+    logging.disable(logging.CRITICAL)
+    try:
+        await s.tick()
+    finally:
+        logging.disable(logging.NOTSET)
+    assert (
+        s.last["status"] == "Update failed"
+        and s.active() is None
+        and not s.last["series"]
+    )
+    assert not h.data["solar_sentinel"]["series_payload"]["series"]
+    return records
+
+
+if __name__ == "__main__":
+    asyncio.run(fixtures())
+    print("Adapter checks passed")
