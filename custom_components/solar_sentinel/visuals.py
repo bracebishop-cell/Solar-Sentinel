@@ -132,7 +132,7 @@ def surplus_gauges(x, c, p, budget_table, res=None, traces=None, detail=None):
             "max": inv_max,
             "meaning": (
                 "Full-duration extra load respecting the morning target and inverter limit "
-                "(scaled by the learned factor), minus expected house load and the solar still "
+                "(using the selected forecast), minus expected house load and the solar still "
                 "needed to top the battery up to its ceiling. The budget accounts for curtailed solar at full charge."
             ),
             "detail": detail,

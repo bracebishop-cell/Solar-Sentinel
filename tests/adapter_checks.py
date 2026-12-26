@@ -188,6 +188,14 @@ async def fixtures():
         assert s.last["inputs"]["heater_known"] is False
         assert s.last["series"]["soc"]["expected"]
         records.append(s.last)
+    # Paired estimates are persisted across restarts, outside the HA sensor state.
+    saved = s.durable()
+    assert saved["solar_history"] and "solar_history" not in s.last
+    restarted = m.Forecast(Store(), saved, {})
+    assert restarted.durable()["solar_history"] == saved["solar_history"]
+    assert s.last["profile"]["solarAccuracy"]["selected"] == "original"
+    assert s.last["profile"]["factor"] == 1
+    assert s.last["tomorrow"]["solar_kwh"] == 21
     # Simulate individual sensors returning unavailable, and no Sun history
     for offline in ("heater", "energy", "both"):
         h.sample()

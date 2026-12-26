@@ -1,4 +1,4 @@
-# Solar Sentinel 4.0
+# Solar Sentinel 4.1
 
 A local Home Assistant battery forecast for South Africa. See when to reduce the current load, how much more solar power you can use and how much charge to expect the next morning. Solar Sentinel never operates your geyser, battery or inverter.
 
@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation. Select the main branch if the tagged release is older than 4.0.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.0.2** on the card. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v4.1.0** on the card. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -16,6 +16,18 @@ type: custom:solar-sentinel
 ```
 
 The manual installation alternative is to copy the entire `custom_components/solar_sentinel` directory into the Home Assistant config directory under `custom_components`, then restart. Use one installation method.
+
+## Automatic solar selection
+
+Overview gives the outlook and battery guidance. Solar shows energy left today and tomorrow’s full-day estimate in kWh. Accuracy shows the selected method, both error rates and the sample size. Settings holds the manual output adjustment.
+
+Solar Sentinel compares the Home Assistant forecast with an adaptive version. The correction uses the median actual-to-forecast ratio from at least three suitable days in the last 14 days. It needs hourly history for solar power, forecast power and battery charge. If these readings are missing, the original forecast is used.
+
+- The integration saves paired estimates before the measured hour. It uses the latest available forecast after sunset for tomorrow and a next-hour forecast saved 10 to 20 minutes ahead. Both use the same solar shape and panel limit.
+- On the last 14 completed local days, it checks both against measured hourly solar production. Missing hours and hours that reached within two percentage points of the charge ceiling are excluded. Each day needs at least three usable hours.
+- Error is the sum of absolute errors divided by total measured production, shown as a percentage. When both horizons cover an hour, their errors are averaged for that hour. Smaller is better.
+- Home Assistant is the default until five qualifying days have been scored. Adaptive takes over only when its error is lower. Ties, insufficient data and zero total production favour Home Assistant. The history starts with this release. Restarting preserves comparisons. Changing assignments, maximum charge or panel capacity resets them.
+- Expected solar output is applied after selection. Leave it at 100% for the unmodified winner. Battery estimates also account for physical limits and short-term measured power. Safety margins and personal settings are excluded from the accuracy comparison.
 
 ## Changes from 3.7
 

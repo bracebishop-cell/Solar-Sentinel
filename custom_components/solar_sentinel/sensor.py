@@ -27,6 +27,7 @@ from .model import (
     filtered,
     load_banner,
     night_load_avg,
+    record_solar,
     scores,
     solar_vs_forecast,
     solar_waste_est,
@@ -48,7 +49,7 @@ from .visuals import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def read_stats(hass, ids, c, now):
+def read_stats(hass, ids, c, now, solar_history):
     start = (now - timedelta(days=16)).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
@@ -62,7 +63,7 @@ def read_stats(hass, ids, c, now):
         {"power": "W"},
         {"mean", "min", "max"},
     )
-    return train(rows, ids, c, now)
+    return train(rows, ids, c, now, solar_history)
 
 
 def value(s, unit):
@@ -396,6 +397,7 @@ class Forecast(SensorEntity):
                 "nights",
                 "meter",
                 "sun_cache",
+                "solar_history",
             )
             if k in self.data
         }
@@ -425,9 +427,12 @@ class Forecast(SensorEntity):
             ) and self.data.get("meter"):
                 data["meter"] = self.data["meter"]
             if ids == self.ids:
-                for k in ("profile", "sun_cache"):
-                    if k in self.data:
-                        data[k] = self.data[k]
+                if all(merged[k] == self.settings[k] for k in ("ceiling", "pvPeak")):
+                    data["solar_history"] = self.data.get("solar_history", {})
+                    if "profile" in self.data:
+                        data["profile"] = self.data["profile"]
+                if "sun_cache" in self.data:
+                    data["sun_cache"] = self.data["sun_cache"]
             await self.store.async_save(data)
             self.ids, self.settings, self.data = ids, merged, data
             self.samples = []
@@ -530,7 +535,14 @@ class Forecast(SensorEntity):
         run = get_instance(self.hass).async_add_executor_job
         if ts >= self.next_train:
             try:
-                stats = await run(read_stats, self.hass, self.ids, self.settings, now)
+                stats = await run(
+                    read_stats,
+                    self.hass,
+                    self.ids,
+                    self.settings,
+                    now,
+                    self.data.get("solar_history", {}),
+                )
                 ok = any(stats["counts"])
                 self.data["training"] = (
                     (
@@ -543,7 +555,12 @@ class Forecast(SensorEntity):
                     if ok
                     else "Waiting for hourly statistics"
                 )
-                if ok or "profile" not in self.data:
+                if (
+                    ok
+                    or stats["solarHours"]
+                    or stats["solarAccuracy"]["days"]
+                    or "profile" not in self.data
+                ):
                     self.data["profile"] = stats
                 self.next_train = ts + (3600 if ok else 900)
                 if now.hour == 6 and now.minute < 15:
@@ -563,6 +580,9 @@ class Forecast(SensorEntity):
                 _LOGGER.warning("Cannot load hourly statistics", exc_info=True)
             if ts - self.data.get("profile", {}).get("trained", 0) > 172800:
                 self.data["profile"] = train({}, self.ids, self.settings, now)
+        if "solarAccuracy" not in self.data.get("profile", {}):
+            # Pre-4.1 profiles have no independent comparison.
+            self.data["profile"] = dict(self.data["profile"], factor=1)
         if self.midnight != now.date() or ts >= self.next_meter:
             self.midnight = now.date()
             try:
@@ -621,6 +641,9 @@ class Forecast(SensorEntity):
             self.data["profile"], nightAdjustment=adjustment(self.data, self.settings)
         )
         self.data["profile"] = profile
+        record_solar(
+            self.data.setdefault("solar_history", {}), now, x, profile, self.settings
+        )
         x["heating_unbounded"] = (
             not x["heater_known"]
             and not profile["cycle"]

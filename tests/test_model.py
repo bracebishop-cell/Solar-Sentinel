@@ -433,3 +433,92 @@ def test_v4_night_scoring_and_bounded_calibration():
     assert report["typicalRise"]["n"] == 8 and report["expectedLow"]["n"] == 8
     assert -150 <= learning.adjustment(data, CFG) < 0
     assert learning.adjustment(data, dict(CFG, adaptive=False)) == 0
+
+
+def test_solar_selector_uses_only_completed_paired_days_and_switches_back():
+    day = int(NOW.replace(hour=0).timestamp())
+    rows = {k: [] for k in IDS.values()}
+    history = {}
+    for d in range(1, 6):
+        for hour in (8, 9, 10, 11, 12):
+            t = day - 86400 * d + 3600 * hour
+            for k, v in [
+                ("pv", 800),
+                ("soc", 88 if hour == 11 else 60),
+                ("forecastPower", 1000),
+                ("load", 600),
+            ]:
+                if k == "pv" and hour == 12:
+                    continue
+                rows[IDS[k]].append(dict(start=t, min=v, max=v, mean=v))
+            history[str(t)] = {"today": [1000, 800], "evening": [1000, 800]}
+        p = M.train(rows, IDS, CFG, NOW, history)
+        assert p["solarAccuracy"]["days"] == d and p["solarAccuracy"]["hours"] == 3 * d
+        assert p["factor"] == (1 if d < 5 else 0.8)
+    assert p["solarAccuracy"]["original"] == 25
+    assert p["solarAccuracy"]["adaptive"] == 0
+    assert p["solarAccuracy"]["selected"] == "adaptive"
+    assert (
+        M.train(rows, IDS, CFG, NOW + timedelta(days=14), history)["solarAccuracy"][
+            "days"
+        ]
+        == 0
+    )
+    for v in history.values():
+        v["today"] = [800, 640]
+        v["evening"] = [800, 640]
+    p = M.train(rows, IDS, CFG, NOW, history)
+    assert p["factor"] == 1 and p["solarAccuracy"]["selected"] == "original"
+    for v in history.values():
+        v["today"] = [800, 800]
+        v["evening"] = [800, 800]
+    assert M.train(rows, IDS, CFG, NOW, history)["factor"] == 1
+
+
+def test_predictions_frozen_in_advance_and_manual_margin_excluded():
+    p = M.train({}, IDS, CFG, NOW)
+    p["solarAccuracy"]["learned"] = 0.8
+    saved = {"1": {}}
+    now = NOW.replace(hour=8, minute=45)
+    x = dict(make_x(minute=525, rem=15000), rem_known=True, tom_known=True)
+    M.record_solar(saved, now, x, p, dict(CFG, weather=50))
+    key = str(int(now.replace(hour=9, minute=0).timestamp()))
+    assert list(saved) == [key]
+    original, adaptive = saved[key]["today"]
+    curve = M.forecast_daylight_curve(x, CFG, p)[0]
+    assert original == round(sum(curve[15:75]) / 60, 2)
+    assert abs(adaptive - original * 0.8) < 0.02
+    M.record_solar(
+        saved, now + timedelta(hours=1), dict(x, minute=585, rem=8000), p, CFG
+    )
+    assert saved[key]["today"] == [original, adaptive]
+    evening = now.replace(hour=20, minute=0)
+    M.record_solar(saved, evening, dict(x, minute=1200), p, CFG)
+    pairs = [v["evening"] for k, v in saved.items() if "evening" in v]
+    assert abs(sum(a for a, b in pairs) - x["tom"]) < 1
+    assert abs(sum(b for a, b in pairs) - x["tom"] * 0.8) < 1
+    assert all(int(k) > evening.timestamp() for k in saved if "evening" in saved[k])
+    assert json.loads(json.dumps(saved)) == saved
+
+
+def test_selected_forecast_applies_once_across_views_and_budgets():
+    p = dict(M.train({}, IDS, CFG, NOW), factor=0.8)
+    c = dict(CFG, weather=90)
+    x = dict(make_x(minute=540, rem=15000), rem_known=True, tom_known=True)
+    f = M.calculate(x, c, p)
+    outlook = M.tomorrow_outlook(x, p, c, f)
+    assert outlook["solar_kwh"] == 14.4 and outlook["remaining_kwh"] == 10.8
+    assert M.surplus_detail(x, c, p)[1]["curve_remaining_wh"] == 10800
+    raw = dict(p, factor=1)
+    scaled = dict(x, rem=x["rem"] * 0.8, tom=x["tom"] * 0.8)
+    assert M.calculate(scaled, c, raw)["expected"] == f["expected"]
+    assert M.can_run(scaled, c, raw, 500, 60) == M.can_run(x, c, p, 500, 60)
+    assert (
+        M.tomorrow_outlook(dict(x, predawn=True, minute=10), p, c, f)["remaining_kwh"]
+        == 10.8
+    )
+    assert M.tomorrow_outlook(dict(x, minute=1200), p, c, f)["remaining_kwh"] == 0
+    zero = dict(x, rem=0, fpow=1500)
+    assert not any(M.forecast_daylight_curve(zero, c, p)[0])
+    assert M.tomorrow_outlook(dict(zero, rem_known=False), p, c, f)["remaining_kwh"] > 0
+    assert M.tomorrow_outlook(dict(x, tom_known=False), p, c, f)["solar_kwh"] is None

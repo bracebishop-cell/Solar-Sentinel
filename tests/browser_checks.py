@@ -140,10 +140,54 @@ with sync_playwright() as pw:
                 for tab in ["solar", "accuracy", "settings", "overview"]:
                     run("t=>nav(t)", tab)
                     pg.wait_for_timeout(90)
+                    if tab == "solar":
+                        assert run(
+                            "el('pvRest').closest('article').offsetTop===el('pvTomorrow').closest('article').offsetTop"
+                        )
+                        assert (
+                            run("el('pvTomorrow').textContent")
+                            == f"{e['tomorrow']['solar_kwh']:.2f} kWh"
+                        )
+                        assert (
+                            run("el('pvRest').textContent")
+                            == f"{e['tomorrow']['remaining_kwh']:.2f} kWh"
+                        )
+                        assert run(
+                            "!el('solarBattery') && !el('pvHome') && el('ssLoadBanner').hidden"
+                        )
+                    if tab == "overview":
+                        assert "kWh" not in run("el('ssTomorrow').innerText")
+                    if tab == "accuracy":
+                        assert run(
+                            "el('sourceOriginal').classList.contains('selected')"
+                        )
+                        assert run("el('errorOriginal').textContent==='—'")
+                    if (
+                        os.getenv("SS_CAPTURE")
+                        and i == 3
+                        and tab in ("accuracy", "solar")
+                    ):
+                        pg.screenshot(path=f"/tmp/{tab}-{width}.png")
                     assert not errors, errors
                     assert run(
                         "d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth"
                     ), (tab, width)
+        run(
+            """e=>{
+            e.profile.solarAccuracy={days:6,hours:34,selected:'adaptive',original:25,adaptive:4.3,learned:.8};
+            e.tomorrow.solar_kwh=16.8;
+            frameUpdate(e);nav('accuracy');
+        }""",
+            records[3],
+        )
+        assert run(
+            "el('sourceAdaptive').classList.contains('selected') && el('errorAdaptive').textContent==='4.3%'"
+        )
+        if os.getenv("SS_CAPTURE"):
+            pg.screenshot(path=f"/tmp/active-{width}.png")
+        run("nav('solar')")
+        assert run("el('pvTomorrow').textContent==='16.80 kWh'")
+        run("e=>frameUpdate(e)", records[7])
         run("nav('settings')")
         assert run("el('set-goal').value") == "28"
         run(

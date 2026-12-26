@@ -154,7 +154,113 @@ def stamp(x):
     return int(float(x) / (1000 if float(x) > 1e11 else 1))
 
 
-def train(rows, ids, c, now):
+def solar_selection(history, tables, day, c, learned, trained):
+    """Score only forecasts saved before each measured hour. Compare like hours."""
+    actual = original = adaptive = 0.0
+    days = hours = 0
+    for d in range(1, 15):
+        samples = []
+        for h in range(24):
+            t = day - d * 86400 + h * 3600
+            pairs = history.get(str(t), {})
+            if not pairs:
+                continue
+            pv = tables["pv"].get(t, {}).get("mean")
+            peak = tables["soc"].get(t, {}).get("max")
+            if not (
+                valid(pv)
+                and 0 <= pv <= c.get("pvPeak", 12000)
+                and valid(peak)
+                and 0 <= peak < c["ceiling"] - 2
+            ):
+                continue
+            # Give each actual hour one vote even when both horizons exist.
+            errors = [(abs(a - pv), abs(b - pv)) for a, b in pairs.values()]
+            first, second = zip(*errors)
+            samples.append((pv, sum(first) / len(errors), sum(second) / len(errors)))
+        if len(samples) < 3:
+            continue
+        days += 1
+        hours += len(samples)
+        for measured, first, second in samples:
+            actual += measured
+            original += first
+            adaptive += second
+
+    def error(n):
+        return round(100 * n / actual, 2) if actual else None
+
+    use = trained and days >= 5 and actual > 0 and error(adaptive) < error(original)
+    return dict(
+        days=days,
+        hours=hours,
+        original=error(original),
+        adaptive=error(adaptive),
+        selected="adaptive" if use else "original",
+        learned=learned if trained else None,
+    )
+
+
+def record_solar(history, now, x, p, c):
+    """Freeze paired estimates in private HA storage, separate from sensor attributes."""
+    start = int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+    for key in list(history):
+        if int(key) < start - 15 * 86400:
+            del history[key]
+    learned = p.get("solarAccuracy", {}).get("learned")
+    if learned is None or x.get("sun_missing"):
+        return
+    minute = x["minute"]
+
+    def save(t, kind, a, b):
+        if t > now.timestamp():
+            history.setdefault(str(t), {})[kind] = [round(a, 2), round(b, 2)]
+
+    # Compare the provider and its correction before any user safety margin.
+    # Freeze the last available evening estimate for each hour tomorrow.
+    if minute >= x["sunset"] and x.get("tom_known"):
+        weights, total = solar_weights(active_shape(p), x["sunrise"], x["sunset"])
+        for h, w in enumerate(weights):
+            if w:
+                raw = w * x["tom"] / total
+                cap = (
+                    c.get("pvPeak", 12000)
+                    * max(0, min(60, x["sunset"] - 60 * h, 60 * (h + 1) - x["sunrise"]))
+                    / 60
+                )
+                save(
+                    start + 86400 + h * 3600,
+                    "evening",
+                    min(cap, raw),
+                    min(cap, raw * learned),
+                )
+    # Forecast the next complete daylight hour at least 10 minutes ahead.
+    target = (minute // 60 + 1) * 60
+    if (
+        40 <= minute % 60 <= 50
+        and x["sunrise"] <= minute
+        and target + 60 <= x["sunset"]
+        and x.get("rem_known")
+    ):
+
+        def estimate(factor):
+            curve, _, _ = forecast_daylight_curve(
+                x, dict(c, weather=100), dict(p, factor=factor)
+            )
+            return sum(curve[target - minute : target - minute + 60]) / 60
+
+        save(start + target * 60, "today", estimate(1), estimate(learned))
+
+
+def solar_weights(shape, rise, sunset):
+    weights = [
+        v * max(0, min(60, sunset - 60 * h, 60 * (h + 1) - rise)) / 60
+        for h, v in enumerate(shape)
+    ]
+    return weights, sum(weights) or 1
+
+
+def train(rows, ids, c, now, solar_history=None):
     """Use 14 full days, 14 completed nights and no partial observations."""
     tables = {
         k: {
@@ -217,8 +323,7 @@ def train(rows, ids, c, now):
             if valid(a) and 0 <= a <= pv_cap and not_throttled:
                 pv_hours[h].append(a)
             if (
-                good(t)
-                and all(valid(x) for x in (a, f, peak))
+                all(valid(x) for x in (a, f, peak))
                 and 0 <= peak < c["ceiling"] - 2
                 and 0 <= a <= pv_cap
                 and 350 <= f <= max(15000, pv_cap)
@@ -264,6 +369,11 @@ def train(rows, ids, c, now):
     deviations = [abs(x - median(v)) for v in hours if len(v) >= 5 for x in v]
     spread = clamp(round(1.5 * median(deviations)), 80, 550) if deviations else 150
     factor = round(clamp(median(ratios), 0.65, 1.30), 3) if len(ratios) >= 3 else 1
+    comparison = solar_selection(
+        solar_history or {}, tables, day, c, factor, len(ratios) >= 3
+    )
+    if comparison["selected"] != "adaptive":
+        factor = 1
     width = (
         clamp(1.5 * median(abs(x - factor) for x in ratios), 0.12, 0.45)
         if len(ratios) >= 5
@@ -298,6 +408,7 @@ def train(rows, ids, c, now):
         "heaterW": round(median(powers)) if len(powers) >= 3 else 3000,
         "heatDays": len(cycles),
         "factor": factor,
+        "solarAccuracy": comparison,
         "solarDays": len(ratios),
         "solarHours": solar_hours,
         "spread": spread,
@@ -399,13 +510,7 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
     ]
     profile = shape or active_shape(p)
     curve, source, target = forecast_daylight_curve(x, c, p)
-    total = (
-        sum(
-            v * max(0, min(60, sunset - 60 * h) - max(0, rise - 60 * h)) / 60
-            for h, v in enumerate(profile)
-        )
-        or 1
-    )
+    _, total = solar_weights(profile, rise, sunset)
     next_energy = (x["tom"] if day else x["rem"]) * p["factor"] * c["weather"] / 100
     pv_cap = c.get("pvPeak", 12000)
     inverter = c.get("inverterLimit", 12000)
@@ -690,7 +795,7 @@ def forecast_daylight_curve(x, c, p):
 
     Returns (curve, source, target_wh). source is one of:
       "remaining_today"  - scaled from Forecast.Solar remaining today
-      "forecast_power_now" - remaining today missing/zero in daylight: shape fitted to
+      "forecast_power_now" - remaining today unavailable in daylight: shape fitted to
                              Forecast.Solar power-production-now instead
       "unavailable"     - no usable forecast (curve empty)
       "night"           - before sunrise, after sunset or predawn (curve empty)
@@ -724,6 +829,8 @@ def forecast_daylight_curve(x, c, p):
             n = max(1, len(weights))
             curve = [min(pv_cap, target * 60 / n)] * len(weights)
         return curve, "remaining_today", target
+    if x.get("rem_known") and x.get("rem") == 0:
+        return [0.0] * len(weights), "remaining_today", 0.0
     fpow = x.get("fpow")
     if valid(fpow) and fpow > 0 and shape_wh > 0:
         hour_now = shape[(t0 // 60) % 24] or 0
@@ -852,8 +959,21 @@ def solar_waste_est(x, p, c):
 
 def tomorrow_outlook(x, p, c, result):
     full = result["expected"]["morning_full"] if not x["predawn"] else None
+    scale = p["factor"] * c["weather"] / 100
+    if x.get("sun_missing"):
+        remaining = None
+    elif x["predawn"]:
+        remaining = x["rem"] * scale if x.get("rem_known", True) else None
+    elif x["minute"] >= x["sunset"]:
+        remaining = 0
+    else:
+        curve, source, _ = forecast_daylight_curve(x, c, p)
+        remaining = sum(curve) / 60 if source != "unavailable" else None
     return dict(
-        solar_kwh=round(x["tom"] * p["factor"] * c["weather"] / 100000, 2),
+        remaining_kwh=round(remaining / 1000, 2) if remaining is not None else None,
+        solar_kwh=round(x["tom"] * scale / 1000, 2)
+        if x.get("tom_known", True)
+        else None,
         full_minute=full,
         covered=not x["predawn"],
     )
