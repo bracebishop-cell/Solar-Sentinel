@@ -1,5 +1,13 @@
 name: Forecast and dashboard checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable tag matching the manifest and release notes, e.g. v4.0.1
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -19,3 +27,42 @@ jobs:
       - run: python tests/adapter_checks.py
       - run: node --check custom_components/solar_sentinel/www/solar-sentinel.js
       - run: python tests/browser_checks.py
+
+  release:
+    name: Build and publish stable release
+    needs: checks
+    # Bootstrap v4.0.1 only on the push immediately following its tested commit.
+    # Future releases require an explicit manual run on main.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.event.before == '95fa9bda37787fc986a3172b831557c3959236b4'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: solar-sentinel-stable-release
+    env:
+      TAG: ${{ inputs.tag || 'v4.0.1' }}
+      TARGET: ${{ github.event_name == 'push' && github.event.before || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Build and verify integration ZIP
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$TARGET" HEAD -- custom_components hacs.json
+          python3 tools/build_release.py "$TAG"
+          sha256sum -c "Solar-Sentinel-$TAG.zip.sha256"
+          test -s "releases/$TAG.md"
+      - name: Publish tag, notes, ZIP and SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --target "$TARGET" --latest \
+            --title "Solar Sentinel $TAG" --notes-file "releases/$TAG.md" \
+            "Solar-Sentinel-$TAG.zip" "Solar-Sentinel-$TAG.zip.sha256"
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url,assets
