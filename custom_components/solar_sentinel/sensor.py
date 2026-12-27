@@ -22,6 +22,8 @@ from homeassistant.helpers.storage import Store
 from . import DOMAIN, KEY, VERSION
 from .learning import adjustment, overnight, report
 from .model import (
+    AUTO_MIN,
+    MANUAL_MIN,
     DEFAULT_IDS,
     DEFAULTS,
     ZONE,
@@ -184,7 +186,33 @@ def inputs(hass, ids, now, baseline, cache=None):
         and 0 <= heater <= min(15000, load + 500)
         and (idle or recent("heater", 15))
     )
-    if not heater_known:
+    heater_source = "power" if heater_known else "household"
+    changed = getattr(breaker, "last_changed", None)
+    auto = flag("autoRun")
+    timer = MANUAL_MIN if auto is False else AUTO_MIN
+    in_cycle = (
+        flag("breaker") is True
+        and auto is not None
+        and changed is not None
+        and changed.tzinfo is not None
+        and timedelta(0) <= now - changed < timedelta(minutes=timer)
+    )
+    # A change-only plug can publish just once during a steady heating run.
+    # Never extend a reading from before this switch-on or beyond the timer.
+    power_at = getattr(get("heater"), "last_reported", None) or getattr(
+        get("heater"), "last_updated", None
+    )
+    if (
+        not heater_known
+        and in_cycle
+        and valid(heater)
+        and (heater == 0 or 300 < heater <= min(15000, load))
+        and power_at is not None
+        and power_at.tzinfo is not None
+        and changed <= power_at <= now
+    ):
+        heater_source = "cycle"
+    if heater_source == "household":
         if heater is None:
             reason = "unavailable or wrong unit"
         elif not recent("heater", 15):
@@ -310,8 +338,10 @@ def inputs(hass, ids, now, baseline, cache=None):
     if sun_missing:
         fpow = None
 
-    changed = getattr(breaker, "last_changed", None)
     return {
+        "heater_source": heater_source,
+        "energy_wh": meter,
+        "cycle_start": changed.timestamp() if in_cycle else None,
         "breaker": flag("breaker"),
         "autoRun": flag("autoRun"),
         "ranToday": flag("ranToday"),
@@ -755,16 +785,30 @@ class Forecast(SensorEntity):
         # only across consecutive samples while the cumulative meter is down.
         previous = meter.get("used")
         gap = minute - meter.get("minute", minute)
+        # Only compare measured cumulative totals, never an integrated estimate
+        # or a new midnight baseline. A positive delta can recover missing watts.
+        total = x.pop("energy_wh")
+        cycle_start = x.pop("cycle_start")
+        old_total = meter.get("energy_wh")
+        elapsed = ts - meter.get("sample_ts", ts)
         if (
             not x["heater_known"]
-            and gap == 1
-            and previous is not None
-            and x["used"] is not None
+            and x["breaker"] is not False
+            and valid(total)
+            and valid(old_total)
+            and 45 <= elapsed <= 90
+            and (cycle_start is None or cycle_start == meter.get("cycle_start"))
         ):
-            inferred = (x["used"] - previous) * 60
-            if x["breaker"] is not False and 300 < inferred <= min(15000, x["raw"]):
+            inferred = round((total - old_total) * 3600 / elapsed)
+            gross = x["raw"] + x["heater"]
+            # Batched meter reports can include several minutes of energy.
+            if 300 < inferred <= min(15000, gross, self.settings["geyserWatts"] * 1.25):
                 x["heater"] = inferred
-                x["raw"] -= inferred
+                x["raw"] = gross - inferred
+                x["heater_source"] = "energy"
+                x["notes"] = [
+                    note for note in x["notes"] if not note.startswith("Geyser power ")
+                ]
         if x["used"] is None or (previous is not None and x["used"] < previous - 50):
             increment = meter.get("power", 0) * gap / 60 if 0 < gap <= 2 else 0
             if previous is not None or increment:
@@ -776,7 +820,10 @@ class Forecast(SensorEntity):
             date=now.date().isoformat(),
             used=x["used"],
             minute=minute,
-            power=x["heater"],
+            power=x["heater"] if x["heater_known"] else 0,
+            energy_wh=total,
+            sample_ts=ts,
+            cycle_start=cycle_start,
         )
         self.samples, x["steady"] = filtered(self.samples, minute, x["raw"])
         profile = dict(

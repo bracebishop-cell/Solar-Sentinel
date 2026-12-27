@@ -357,7 +357,9 @@ async def regressions():
     assert read()["grid_present"] is None
     h.states[s.ids["grid"]].last_updated = Clock.clock
     battery = h.states[s.ids["batteryPower"]] = NS(
-        state="-0.795", attributes={"unit_of_measurement": "kW"}, last_updated=Clock.clock
+        state="-0.795",
+        attributes={"unit_of_measurement": "kW"},
+        last_updated=Clock.clock,
     )
     voltage = h.states[s.ids["gridVoltage"]] = NS(
         state="235.7", attributes={"unit_of_measurement": "V"}, last_updated=Clock.clock
@@ -454,7 +456,73 @@ async def regressions():
     )
 
 
+async def active_cycle():
+    """At 13:20 an automatic 12:42 start has 52 minutes left."""
+    Clock.clock = datetime(2026, 12, 27, 13, 20, tzinfo=m.ZONE)
+    start = Clock.clock - timedelta(minutes=38)
+    h = HA()
+    h.data = {}
+    h.sample()
+    s = m.Forecast(
+        Store(), dict(profile=m.train({}, m.DEFAULT_IDS, m.DEFAULTS, Clock.clock)), {}
+    )
+    s.hass = h
+    s.next_train = Clock.clock.timestamp() + 3600
+    for k, state in dict(
+        load=3.85,
+        heater=3000,
+        remaining=14.15,
+        tomorrow=31.87,
+        rise="2026-12-28T02:53:00Z",
+        set="2026-12-27T16:53:00Z",
+    ).items():
+        h.states[s.ids[k]].state = str(state)
+    for k in ("breaker", "autoRun", "ranToday"):
+        h.states[s.ids[k]] = NS(state="on", attributes={}, last_changed=start)
+    power = h.states[s.ids["heater"]]
+    power.last_updated = start
+    await s.tick()
+    saved = s.last
+    x = saved["inputs"]
+    assert x["heater_source"] == "cycle" and x["notes"] == [], x
+    assert x["raw"] == 850 and x["heater"] == 3000
+    assert saved["result"]["heat"]["activeMinutes"] == 52
+    assert saved["series"]["load_w"][0] + saved["series"]["geyser_w"][0] == 3850
+    power.last_updated = start - timedelta(minutes=4)
+    old = m.inputs(h, s.ids, Clock.clock, 400000)
+    assert old["heater"] == 0 and old["notes"]
+    power.last_updated = start
+    h.states[s.ids["load"]].state = "0.85"
+    assert m.inputs(h, s.ids, Clock.clock, 400000)["heater_source"] == "household"
+    h.states[s.ids["load"]].state = "3.85"
+    power.state = "0"
+    assert m.inputs(h, s.ids, Clock.clock, 400000)["heater_source"] == "cycle"
+    power.state = "3000"
+    h.states[s.ids["autoRun"]].state = "off"
+    assert (
+        m.inputs(h, s.ids, start + timedelta(minutes=46), 400000)["heater_source"]
+        == "household"
+    )
+    h.states[s.ids["autoRun"]].state = "on"
+    power.last_updated = start - timedelta(hours=1)
+    Clock.clock += timedelta(minutes=1)
+    energy = h.states[s.ids["energy"]]
+    energy.state = "401.05"
+    energy.last_updated = Clock.clock
+    await s.tick()
+    x = s.last["inputs"]
+    assert x["heater_source"] == "energy" and not x["notes"], x
+    assert x["heater"] == 3000 and x["raw"] == 850
+    Clock.clock += timedelta(minutes=1)
+    energy.state = "401.20"
+    await s.tick()
+    assert s.last["inputs"]["heater_source"] == "household"
+    assert s.last["inputs"]["notes"]
+    return saved
+
+
 if __name__ == "__main__":
+    asyncio.run(active_cycle())
     asyncio.run(regressions())
     asyncio.run(fixtures())
     print("Adapter checks passed")

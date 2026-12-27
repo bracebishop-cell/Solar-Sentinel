@@ -515,7 +515,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v4.3.0</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v4.3.1</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>
@@ -1285,6 +1285,10 @@ function renderHeat(r){
  $('cycleNote').textContent=h.running?(h.manual?'Manual timer':'Automatic timer')+' · about '+duration(h.activeMinutes)+' remaining':
    h.state==='Before sunrise'?'The daily start check begins with the daylight forecast.':
    h.unverified?'Based on the available readings.':'The daily run was registered. Water temperature is not measured.';
+ if(h.running){
+   const source=live.engine.inputs.heater_source;
+   if(source==='cycle'||source==='energy')$('cycleNote').textContent+=' · '+(source==='cycle'?'Reading from this run':'Meter estimate')+' '+wfmt(live.heater);
+ }
  if(box.hidden)return;
  let title,note;
  if(h.blocked){
@@ -1558,7 +1562,8 @@ function renderHealth(){
  add('Solar production curve',p.shapeSource==='learned'?'Ready':'Learning',p.shapeSource==='learned'?'Using measured production':'Using the standard curve');
  add('Household history',e.training==='Recorder statistics unavailable'?'Error':e.training==='Ready'?'Ready':'Learning',e.training);
  add('Overnight adjustment',!e.settings?.adaptive?'Off':e.overnight?.samples>=7?'Ready':'Learning',(e.overnight?.samples||0)+' usable nights');
- add('Scheduled load',r?.heat?.blocked?'Check':r?.heat?.unverified||r?.heat?.uncertain?'Limited':'Ready',r?.heat?.state);
+ const heatSource={cycle:'Unchanged reading from this run',energy:'Estimated from energy use',household:'Using total household load',power:'Power meter'}[x.heater_source];
+ add('Scheduled load',r?.heat?.blocked?'Check':r?.heat?.unverified||r?.heat?.uncertain||x.heater_source==='household'?'Limited':'Ready',[r?.heat?.state,heatSource].filter(Boolean).join(' · '));
  add('Spare power',e.surplus_detail?.source==='night'?'Standby':e.surplus_detail?.available?'Ready':'Limited',e.surplus_detail?.source==='night'?'Outside daylight hours':'Load checks through morning');
  const color=rows.some(v=>['Error','Check'].includes(v[1]))?red:!running||live.notes.length||rows.some(v=>v[1]==='Limited')?gold:mint;
  $('healthButton').style.color=color;
