@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 *.pyo
 .DS_Store
+/Solar-Sentinel-v*.zip
+/Solar-Sentinel-v*.zip.sha256
+.pytest_cache/

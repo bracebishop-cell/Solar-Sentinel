@@ -347,16 +347,6 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <div><span id="lowLabel">Overnight low</span><b id="nightLow"></b><small id="lowNote"></small></div>
 </div></div></article>
 </div>
-</section>
-<section id="solar" class="secondary" hidden>
-<div class="tiles" style="margin-top:0">
-<article class="card tile"><div class="item"><i data-i="sunset"></i>Solar left today</div><div class="val" id="pvRest"></div><p id="restNote"></p></article>
-<article class="card tile"><div class="item"><i data-i="rise"></i>Tomorrow</div><div class="val" id="pvTomorrow"></div><p>Full day</p></article></div>
-<div id="heatPlan" hidden role="status"><b id="heatTitle"></b><p id="heatAdvice"></p></div>
-<article class="card inset"><h2>Expected solar and household power</h2><p id="solarRange"></p>
-<div class="legend"><span class="key" style="--key:#ffbd72">Solar forecast</span><span class="key dash" style="--key:#aab2c4">Current load held</span><span class="key" style="--key:#63dab1">Spare at current load</span></div>
-<div class="chart bigger" id="solarChart" tabindex="0" aria-label="Estimated solar and household power in kilowatts"></div>
-<div class="ssWindows" id="ssWindows" hidden><div class="ssWinHead"><span class="key" style="--key:#63dab1">Best windows for heavy loads</span><span class="ssSrc">Solar above demand before battery charging</span></div><div class="ssChips" id="ssWindowChips"></div></div></article>
 <details class="card inset" id="solarDetails"><summary>Power flow and forecast details</summary><div id="headroom" class="v4strip" aria-live="polite"></div><article class="card inset powercard">
 <div class="row"><h2>Power flow</h2><span class="sub" id="at"></span></div>
 <div id="flux"></div>
@@ -372,8 +362,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
   <div class="ssBarLegend" style="display:none" hidden><span style="--lc:var(--success-color,#63dab1)">High</span><span style="--lc:var(--warning-color,#e8b273)">Medium</span><span style="--lc:#8b93a1">Low</span><span style="--lc:#5b6370">None</span></div>
   <p class="ssNote" id="ssHorizonNote"></p>
 </div>
-<div class="tiles">
-<article class="card tile" id="cycleCard"><div class="item"><i data-i="shield"></i>Daily geyser cycle</div><div class="val" id="cycle"></div><p id="cycleNote"></p></article>
+<div class="tiles" style="grid-template-columns:1fr">
 <article class="card tile"><div class="item"><i data-i="rise"></i>Solar covers home use</div><div class="val" id="dawn"></div><p id="dawnNote"></p></article>
 </div>
 <div class="ssTwo" id="ssOutlookRow">
@@ -386,6 +375,18 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </div>
 <article class="risk"><small>Overnight low without a reduction · Scenario range</small><div class="rangeVals"><div>Cautious<b id="caut"></b><small id="cautTime"></small></div><div>Expected<b id="middle"></b><small id="middleTime"></small></div><div>Optimistic<b id="opt"></b><small id="optTime"></small></div></div><div class="strip"></div></article><div id="footnote" class="muted"></div>
 </details>
+</section>
+<section id="solar" class="secondary" hidden>
+<div class="tiles" style="margin-top:0">
+<article class="card tile"><div class="item"><i data-i="sunset"></i>Solar left today</div><div class="val" id="pvRest"></div><p id="restNote"></p></article>
+<article class="card tile"><div class="item"><i data-i="rise"></i>Tomorrow</div><div class="val" id="pvTomorrow"></div><p>Full day</p></article></div>
+<article class="card tile" id="cycleCard"><div class="item"><i data-i="shield"></i>Daily geyser cycle</div><div class="val" id="cycle"></div><p id="cycleNote"></p></article>
+<div id="heatPlan" hidden role="status"><b id="heatTitle"></b><p id="heatAdvice"></p></div>
+<article class="card inset"><h2>Expected solar and household power</h2><p id="solarRange"></p>
+<div class="legend"><span class="key" style="--key:#ffbd72">Solar forecast</span><span class="key dash" style="--key:#aab2c4">Current load held</span><span class="key" style="--key:#63dab1">Spare at current load</span></div>
+<div class="chart bigger" id="solarChart" tabindex="0" aria-label="Estimated solar and household power in kilowatts"></div>
+<div class="ssWindows" id="ssWindows" hidden><div class="ssWinHead"><span class="key" style="--key:#63dab1">Best windows for heavy loads</span><span class="ssSrc">Solar above demand before battery charging</span></div><div class="ssChips" id="ssWindowChips"></div></div></article>
+
 <article class="card inset report" id="ssShapeBox" hidden><div class="row"><h2>Solar day shape</h2><span class="ssSrc" id="ssShapeSrc"></span></div><div class="legend"><span class="key" style="--key:#ffbd72">Learned shape</span><span class="key dash" style="--key:#aab2c4">Built-in default</span></div><div class="chart" id="ssShapeChart" tabindex="0" aria-label="Learned solar shape compared with the built-in default, by hour"></div><p class="ssNote" id="ssShapeNote"></p></article>
 <article class="card inset report"><h2>Usual household power by hour</h2><p id="modelNote"></p><div class="legend"><span class="key" style="--key:#63dab1">Home power in W</span><span class="key dash" style="--key:#aab2c4">Base load</span></div><div id="learnedChart" class="chart" tabindex="0" aria-label="Average household demand by hour"></div></article></section>
 <section id="accuracy" hidden class="secondary">
@@ -471,7 +472,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v4.2.1</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v4.2.2</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="about"><div class="row"><h2>How it works</h2><button aria-label="Close" id="close"><i data-i="close"></i></button></div>
 <p>The Haldex Engine recalculates every minute in Home Assistant. Save settings once for all devices. The card never switches appliances.</p>
@@ -1205,7 +1206,6 @@ function renderHeat(r){
  const missed=h.state==='No run recorded';
  box.hidden=!h.scheduled&&!h.blocked&&!missed;
  $('cycleCard').hidden=!box.hidden;
- $('cycleCard').nextElementSibling.style.gridColumn=box.hidden?'':'1 / -1';
  $('cycle').textContent=h.state;
  $('cycleNote').textContent=h.running?(h.manual?'Manual timer':'Automatic timer')+' · about '+duration(h.activeMinutes)+' remaining':
    h.state==='Before sunrise'?'The daily start check begins with the daylight forecast.':
@@ -1267,7 +1267,7 @@ function renderDay(){
 function renderDetails(){
  const r=live.engine.result,plan=r.planned,keep=r.expected;
  $('at').textContent=stamp(o.start)+' · SAST';
- renderHeat(r);
+
  $('dawn').textContent=plan.dawn==null?'After noon':stamp(plan.dawn);
  $('dawnNote').textContent=plan.dawn==null?'No 15 minutes of cover before noon.':'Solar meets planned demand for 15 minutes.';
  $('footnote').textContent='Without grid help through noon on '+dayText(2160)+' · Base load '+wfmt(o.base);
@@ -1332,7 +1332,7 @@ function ssBanner(){
 }
 
 // 3. Tomorrow’s outlook
-function ssTomorrow(r){
+function ssTomorrow(){
  const el=$('ssTomorrow');if(!el)return;
  try{
   if(!ssOn('show_tomorrow')||!ssNum(live.engine.tomorrow?.solar_kwh)){el.hidden=true;return}
@@ -1345,12 +1345,12 @@ function ssTomorrow(r){
   const pct=Math.round((ratio-1)*100);
   el.hidden=false;
   const v=$('ssTomVerdict');v.textContent=word;v.style.setProperty('--vc',col);
-  $('ssTomVal').textContent=pct===0?'Typical day':Math.abs(pct)+'% '+(pct>0?'above':'below')+' typical';
+  $('ssTomVal').textContent=pct===0?'Standard day':Math.abs(pct)+'% '+(pct>0?'above':'below')+' standard';
  const top=Math.max(typical*1.5,tom,1);
-  $('ssTomTrack').innerHTML='<i style="width:'+Math.min(100,tom/top*100).toFixed(1)+'%;--vc:'+col+'"></i><em style="left:'+Math.min(100,typical/top*100).toFixed(1)+'%" title="Typical day"></em>';
+  $('ssTomTrack').innerHTML='<i style="width:'+Math.min(100,tom/top*100).toFixed(1)+'%;--vc:'+col+'"></i><em style="left:'+Math.min(100,typical/top*100).toFixed(1)+'%" title="Standard day"></em>';
   $('ssTomFacts').hidden=live.preDawn;
  $('ssTomFacts').innerHTML=live.preDawn?'':'<div><span>Full by noon</span><b>'+(full==null?'Unlikely':'Around '+stamp(full))+'</b></div>';
-  $('ssTomNote').textContent='Compared with the standard solar curve.';
+  $('ssTomNote').textContent='Compared with the built-in reference of '+(typical/1000).toFixed(1)+' kWh.';
 
  }catch(err){ssFail('ssTomorrow','tomorrow outlook',err)}
 }
@@ -1372,7 +1372,7 @@ function ssOverview(r){
  }
 
  try{ssHorizon(r)}catch(err){ssFail('ssSurplusBox','surplus horizons',err)}
- ssTomorrow(r);
+ ssTomorrow();
  try{ssNight()}catch(err){ssFail('ssNight','night base load',err)}
 }
 
@@ -1483,11 +1483,12 @@ function render(){
  }
  if(view==='overview')ssBanner();else $('ssLoadBanner').hidden=true;
 
- if(view==='overview'){if($('future')._hover==null)landscape();renderDay()}
+ if(view==='overview'){if($('future')._hover==null)landscape();renderDay();renderDetails()}
 
- else if(view==='solar'){renderSolar();renderDetails();ssSolar();ssShape()}else if(view==='settings'){ $('date').textContent='Forecast only · No device changes';previewChanges()}else renderTest();
+ else if(view==='solar'){renderSolar();renderHeat(live.engine.result);ssSolar();ssShape()}else if(view==='settings'){ $('date').textContent='Forecast only · No device changes';previewChanges()}else renderTest();
 }
 function changeView(v){
+ if(view==='settings'&&v!==view){clearTimeout(pendingPreview);sequence++}
  view=v;if(view!=='overview')stopSky();for(let id of ['overview','solar','accuracy','settings'])$(id).hidden=v!==id;
  $('title').textContent={overview:'Battery forecast',solar:'Solar forecast',accuracy:'Forecast accuracy',settings:'Prediction settings'}[v];
  $('date').textContent=dateText();
@@ -1502,7 +1503,7 @@ q('[data-help]').forEach(a=>a.onclick=()=>$('about').showModal());$('done').oncl
 $('editWaiting').onclick=$('entityButton').onclick=edit;
 window.addEventListener('resize',render);
 document.fonts.ready.then(render);render();
-return {stop(){stopSky();cancelAnimationFrame($('future')._move)},refresh(packet){
+return {stop(){clearTimeout(pendingPreview);sequence++;stopSky();cancelAnimationFrame($('future')._move)},refresh(packet){
  const dirty=!equalConfig(getForm(),applied);
  live=packet;updateSun();
  if(revision!==live.engine.revision){
@@ -1557,8 +1558,7 @@ class SolarSentinel extends HTMLElement{
   this.yaml=overrides;this.defaults={...entities,...overrides};this.ids={...this.defaults};
   // v3.7.0 display options. Each section is shown unless its flag is explicitly false.
   this.show={};for(const k of showFlags)this.show[k]=c[k]!==false;
-  if(c.horizon_source!==undefined&&!['card','engine'].includes(c.horizon_source))throw new Error('horizon_source must be card or engine');
-  this.horizonSource=c.horizon_source||'card';
+  // Legacy horizon_source is ignored. All horizons use the shared forecast.
 
   this.signature='';this.update();
  }
@@ -1574,7 +1574,7 @@ class SolarSentinel extends HTMLElement{
  }
  set hass(h){
   this.h=h;
-  if(!this.queue)this.queue=setTimeout(()=>{this.queue=0;this.update()},400);
+  if(this.isConnected&&!this.queue)this.queue=setTimeout(()=>{this.queue=0;this.update()},400);
  }
 
  async save(entities,settings,revision){
@@ -1636,13 +1636,13 @@ class SolarSentinel extends HTMLElement{
       (e.status?.startsWith('Check ')?'Waiting for '+e.status.slice(6).toLowerCase():'Waiting for the forecast'):
     !Number.isFinite(e.ts)||Math.abs(now-e.ts*1000)>125000?'Waiting for a fresh forecast':null;
 
-  const shared={canSync:this.canSync,show:this.show,horizonSource:this.horizonSource};
+  const shared={canSync:this.canSync,show:this.show};
   const display=data=>{
-   const key=JSON.stringify([data.waiting||data.now,data.engine.revision,data.canSync,data.notes,this.show,this.horizonSource,data.readings,data.previous?.ts,data.waiting&&Math.floor(now/MINUTE)]);
-   if(this.app&&this.signature===key)return;
+   const key=JSON.stringify([data.waiting||data.now,data.engine.revision,data.soc,data.watts,data.pv,data.grid,data.canSync,data.notes,this.show,data.readings,data.previous?.ts,data.waiting&&Math.floor(now/MINUTE)]);
+   if(this.app&&this.signature===key&&this.displayedEngine===e)return;
    if(this.app)this.app.refresh(data);
    else this.app=mount(this.frame.contentWindow,this.frame.contentDocument,data,this.edit,(settings,rev)=>this.save({},settings,rev),settings=>this.h.callWS({type:'solar_sentinel/preview',settings}));
-   this.signature=key;
+   this.signature=key;this.displayedEngine=e;
   };
   this.applyTheme();
   if(e){
@@ -1674,7 +1674,7 @@ class SolarSentinel extends HTMLElement{
   const energy=k=>{
    const state=states[this.ids[k]],at=Date.parse(state?.last_reported||state?.last_updated);
    const n=read(k,'Wh',200000,1080);
-   return n==null||at<midnight(now)?null:n/1000;
+   return n==null||!Number.isFinite(at)||at<midnight(now)?null:n/1000;
   };
   const a=read('pv1'),b=read('pv2');
   const readings={soc,load,pv:read('pv')??(a!=null&&b!=null?a+b:null),grid:read('grid','W',50000,10),heater:read('heater'),

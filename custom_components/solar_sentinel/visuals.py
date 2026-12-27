@@ -8,7 +8,6 @@ from .model import (
     calculate,
     forecast_daylight_curve,
     surplus_detail,
-    valid,
 )
 
 
@@ -36,35 +35,36 @@ def build_series(x, c, p, now, res=None, traces=None, step=15):
         return None
     start = _start_axis(x)
     pre = bool(x.get("predawn"))
-    idx = [0] + [i for i in range(1, len(tr)) if (tr[i][0] + 1 - start) % step == 0]
-    if idx[-1] != len(tr) - 1:
-        idx.append(len(tr) - 1)
+    # Each row includes interval-start power and interval-end battery level.
+    # Include the starting observation and the final partial step exactly once.
+    idx = [*range(0, len(tr), step), len(tr)]
+    power = [tr[min(i, len(tr) - 1)] for i in idx]
     r1 = lambda v: round(max(0.0, v), 1)
     return {
         "step_min": step,
-        "t": [_epoch(now, start if i == 0 else tr[i][0] + 1, pre) for i in idx],
+        "t": [_epoch(now, start + i, pre) for i in idx],
         "soc": {
             **{
-                label: [r1(x["soc"] if i == 0 else traces[label][i]) for i in idx]
+                label: [r1(x["soc"] if i == 0 else traces[label][i - 1]) for i in idx]
                 for label in ("planned", "typical")
                 if label in traces
             },
-            "expected": [r1(x["soc"] if i == 0 else tr[i][1]) for i in idx],
+            "expected": [r1(x["soc"] if i == 0 else tr[i - 1][1]) for i in idx],
             "cautious": [
-                r1(x["soc"] if i == 0 else caut[i])
+                r1(x["soc"] if i == 0 else caut[i - 1])
                 for i in idx
-                if i == 0 or i < len(caut)
+                if i <= len(caut)
             ],
             "optimistic": [
-                r1(x["soc"] if i == 0 else opt[i])
+                r1(x["soc"] if i == 0 else opt[i - 1])
                 for i in idx
-                if i == 0 or i < len(opt)
+                if i <= len(opt)
             ],
         },
-        "pv_w": [round(tr[i][2]) for i in idx],
-        "load_w": [round(tr[i][3]) for i in idx],
-        "geyser_w": [round(tr[i][4]) for i in idx],
-        "spill_w": [round(tr[i][5]) for i in idx],
+        "pv_w": [round(row[2]) for row in power],
+        "load_w": [round(row[3]) for row in power],
+        "geyser_w": [round(row[4]) for row in power],
+        "spill_w": [round(row[5]) for row in power],
         "marks": {
             "sunset": _epoch(
                 now, x["sunset"] if start < 1440 else x["sunset"] + 1440, pre
@@ -80,15 +80,8 @@ def build_series(x, c, p, now, res=None, traces=None, step=15):
 
 def expected_pv_now(x, c, p, series_pv_next=None):
     """Expected uncurtailed PV power (W) right now, from the forecast (never limited by live PV)."""
-    curve, source, _ = forecast_daylight_curve(x, c, p)
-    if curve:
-        return curve[0]
-    if source == "night":
-        return 0
-    fpow = x.get("fpow")
-    if valid(fpow):
-        return fpow * p.get("factor", 1) * c.get("weather", 100) / 100
-    return 0
+    curve, _, _ = forecast_daylight_curve(x, c, p)
+    return curve[0] if curve else 0
 
 
 def surplus_gauges(x, c, p, budget_table, res=None, traces=None, detail=None):

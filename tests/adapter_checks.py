@@ -27,13 +27,17 @@ class Entity:
         pass
 
     def async_on_remove(self, fn):
-        self.remove = fn
+        self.removers = getattr(self, "removers", []) + [fn]
 
     def async_write_ha_state(self):
+        if not hasattr(self, "_attr_extra_state_attributes"):
+            self.last = self._attr_native_value
+            return
         self.last = json.loads(json.dumps(self._attr_extra_state_attributes["engine"]))
 
     async def async_will_remove_from_hass(self):
-        self.remove()
+        for fn in self.removers:
+            fn()
 
 
 class Store:
@@ -54,6 +58,13 @@ def reg(h, fn, delay):
     return lambda: setattr(h, "cb", None)
 
 
+def watch(h, ids, fn):
+    assert h.listener is None
+    h.listener = fn
+    h.watched = ids
+    return lambda: setattr(h, "listener", None)
+
+
 def stat(h, start, end, ids, period, units, types):
     assert len(ids) == 5 and period == "hour" and units == {"power": "W"}
     result = {id: [] for id in ids}
@@ -66,9 +77,11 @@ def stat(h, start, end, ids, period, units, types):
             ("forecastPower", 2500),
             ("soc", 60),
         ]:
-            result[m.DEFAULT_IDS[key]].append(
-                dict(start=t.timestamp(), mean=v, min=max(0, v - 10), max=v + 10)
-            )
+            result[
+                h.watched[1]
+                if key == "load" and hasattr(h, "watched")
+                else m.DEFAULT_IDS[key]
+            ].append(dict(start=t.timestamp(), mean=v, min=max(0, v - 10), max=v + 10))
     return result
 
 
@@ -79,7 +92,11 @@ mod("homeassistant.const", Platform=NS(SENSOR="sensor"))
 
 mod("homeassistant.helpers.storage", Store=Store)
 mod("homeassistant.components.sensor", SensorEntity=Entity)
-mod("homeassistant.helpers.event", async_track_time_interval=reg)
+mod(
+    "homeassistant.helpers.event",
+    async_track_time_interval=reg,
+    async_track_state_change_event=watch,
+)
 mod("homeassistant.exceptions", HomeAssistantError=Error)
 mod(
     "homeassistant.components.recorder",
@@ -111,9 +128,13 @@ m.datetime = Clock
 class HA:
     def __init__(self):
         self.states = {}
+        self.listener = None
         self.reg = {}
         self.auth = self
         self.services = self
+
+    def has_service(self, domain, name):
+        return (domain, name) in self.reg
 
     def async_register(self, domain, name, fn):
         self.reg[(domain, name)] = fn
@@ -166,7 +187,7 @@ async def fixtures():
         Clock.clock = day + timedelta(minutes=minute)
         h.sample()
 
-        def iso(n):
+        def iso(n, day=day):
             return (day + timedelta(minutes=n)).isoformat()
 
         for k in ["heater", "energy"]:
@@ -308,10 +329,84 @@ async def fixtures():
         and not s.last["series"]
     )
     assert not h.data["solar_sentinel"]["series_payload"]["series"]
+    await s.async_will_remove_from_hass()
+    assert not h.reg and not h.listener and not h.cb and not s._expiry
     return records
 
 
+async def regressions():
+    h = HA()
+    h.data = {}
+    Clock.clock = datetime(2026, 12, 22, 11, 48, tzinfo=m.ZONE)
+    h.sample()
+    s = m.Forecast(Store(), {}, {})
+    s.hass = h
+
+    def read(baseline=401000):
+        return m.inputs(h, s.ids, Clock.clock, baseline)
+
+    for key in ("heater", "energy"):
+        h.states[s.ids[key]].last_updated -= timedelta(hours=20)
+    breaker = NS(state="off", attributes={})
+    h.states[s.ids["breaker"]] = breaker
+    assert read()["notes"] == [] and read()["used"] == 0
+    assert read(None)["notes"] == [] and read(None)["used"] is None
+    assert read(400000)["used"] == 1000
+    assert read(402000)["used"] is None and read(402000)["notes"]
+    for status in ("on", "unavailable"):
+        breaker.state = status
+        x = read()
+        assert not x["heater_known"] and not x["meter_known"]
+        assert len(x["notes"]) == 2 and all("out of date" in n for n in x["notes"])
+    breaker.state = "off"
+    h.states[s.ids["heater"]].state = "800"
+    assert not read()["heater_known"]
+    h.states[s.ids["heater"]].state = "unavailable"
+    assert "unavailable" in read()["notes"][0]
+    h.sample()
+    h.states[s.ids["energy"]].state = "unavailable"
+    assert not read()["meter_known"] and read()["notes"]
+    h.sample()
+    await s.async_added_to_hass()
+    await h.task
+    children = [
+        m.SurplusSensor(s, "next_hour", "test", "W", {}),
+        m.SurplusSensor(s, "sunset", "test", "W", {}),
+        m.GaugeSensor(s, "pv_surplus_now", "test", "pv", {}),
+        m.GaugeSensor(s, "spare_1h", "test", "spare", {}),
+        m.GridTimeSensor(s, {}),
+    ]
+    for child in children:
+        await child.async_added_to_hass()
+    assert len(s._children) == 5 and h.watched == [s.ids["soc"], s.ids["load"]]
+    assert children[0].last == s.last["surplus_table"]["1h"]
+    assert children[1].last == s.last["surplus_table"]["sunset"]
+    assert children[2].last == s.last["gauges"]["pv_surplus_now"]["w"]
+    assert children[3].last == s.last["gauges"]["spare_1h"]["w"]
+    assert children[4]._attr_native_value == s.last["result"]["expected"]["grid"]
+    h.states[s.ids["load"]].state = "unknown"
+    await h.listener(None)
+    assert not s.active() and all(c._attr_native_value is None for c in children)
+    h.sample()
+    await h.listener(None)
+    assert s.active() and children[0].last is not None
+    Clock.clock += timedelta(seconds=m.MAX_AGE + 2)
+    s._expiry.cancel()
+    s._expire()
+    assert not s.active() and all(c._attr_native_value is None for c in children)
+    h.states["sensor.new_load"] = h.states[s.ids["load"]]
+    await s.apply_settings({"load": "sensor.new_load"}, {})
+    assert s.active() and "sensor.new_load" in h.watched
+    for child in children:
+        await child.async_will_remove_from_hass()
+    await s.async_will_remove_from_hass()
+    assert (
+        not s._children and not h.reg and not h.listener and not h.cb and not s._expiry
+    )
+
+
 if __name__ == "__main__":
+    asyncio.run(regressions())
     asyncio.run(fixtures())
     print("Adapter checks passed")
 

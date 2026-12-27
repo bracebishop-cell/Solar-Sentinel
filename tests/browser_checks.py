@@ -29,10 +29,10 @@ with sync_playwright() as pw:
             ),
         )
         errors = []
-        pg.on("pageerror", lambda e: errors.append(e.stack[:340]))
+        pg.on("pageerror", lambda e, errors=errors: errors.append(e.stack[:340]))
         pg.on(
             "console",
-            lambda msg: (
+            lambda msg, errors=errors: (
                 errors.append(msg.text) if msg.type in ["warning", "error"] else None
             ),
         )
@@ -161,7 +161,7 @@ with sync_playwright() as pw:
                             "el('overview').querySelector('.engineBrand').textContent==='Haldex Engine'"
                         )
                         assert run(
-                            "!el('overview').contains(el('heatPlan')) && !el('overview').contains(el('ssTomorrow'))"
+                            "!el('overview').contains(el('heatPlan')) && el('overview').contains(el('ssTomorrow')) && el('overview').contains(el('solarDetails')) && !el('overview').contains(el('cycleCard'))"
                         )
                         assert run("!d.body.innerText.toLowerCase().includes('geyser')")
                     if tab == "accuracy":
@@ -252,7 +252,7 @@ with sync_playwright() as pw:
             "!el('future').querySelector('[stroke=\"#b496ff\"]') && !d.body.innerText.toLowerCase().includes('geyser')"
         )
         assert run(
-            "el('heatPlan').getClientRects().length===0 && el('headroom').getClientRects().length===0"
+            "el('heatPlan').getClientRects().length===0 && !el('solarDetails').open && el('solarDetails').offsetWidth>0 && !el('headroom').checkVisibility()"
         )
         assert run("d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth")
         if os.getenv("SS_CAPTURE"):
@@ -260,7 +260,7 @@ with sync_playwright() as pw:
             if width == 390:
                 pg.set_viewport_size({"width": 390, "height": 1350})
                 pg.wait_for_timeout(500)
-                pg.screenshot(path="/tmp/Solar-Sentinel-4.2.1-Morning.png")
+                pg.screenshot(path="/tmp/Solar-Sentinel-4.2.2-Morning.png")
                 pg.set_viewport_size({"width": 390, "height": 900})
         run("nav('solar')")
         assert run(
@@ -269,7 +269,11 @@ with sync_playwright() as pw:
         assert run(
             "el('heatAdvice').textContent.includes('12:47') && el('cycleCard').hidden"
         )
-        run("el('solarDetails').open=true")
+        assert run("!el('solar').contains(el('solarDetails')) && !el('solar').contains(el('flux'))")
+        run("()=>{nav('overview');el('solarDetails').open=true}")
+        assert run("el('flux').offsetWidth>0 && !d.body.innerText.toLowerCase().includes('geyser')")
+        run("()=>{engine.inputs.soc=47;frameUpdate(engine)}")
+        assert run("el('batteryNow').textContent==='47%' && el('solarDetails').open")
         assert run(
             "el('headroom').offsetWidth>0 && d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth"
         )

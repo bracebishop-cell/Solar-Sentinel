@@ -13,7 +13,10 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY, VERSION
@@ -47,6 +50,7 @@ from .visuals import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+MAX_AGE = 125
 
 
 def read_stats(hass, ids, c, now, solar_history):
@@ -96,6 +100,26 @@ def midnight_energy(hass, eid, now):
     return value(arr[0], "Wh") if arr else None
 
 
+def fresh(state, now, minutes):
+    """Prefer last_reported so repeated unchanged readings still count."""
+    at = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)
+    return bool(at and at.tzinfo and -120 <= (now - at).total_seconds() <= minutes * 60)
+
+
+def critical_inputs(hass, ids, now):
+    values = []
+    for key, unit, limit, label in (
+        ("soc", "%", 100, "Battery level"),
+        ("load", "W", 50000, "Household load"),
+    ):
+        state = hass.states.get(ids[key])
+        n = value(state, unit)
+        if not (valid(n) and 0 <= n <= limit and fresh(state, now, 10)):
+            raise ValueError(label)
+        values.append(n)
+    return values
+
+
 def inputs(hass, ids, now, baseline, cache=None):
     cache = cache if cache is not None else {}
     notes = []
@@ -107,20 +131,8 @@ def inputs(hass, ids, now, baseline, cache=None):
     def num(k, u="W"):
         return value(get(k), u)
 
-    def fresh(k, m):
-        s = get(k)
-        return (
-            s is not None
-            and -120
-            <= (
-                now - (getattr(s, "last_reported", None) or s.last_updated)
-            ).total_seconds()
-            <= m * 60
-        )
-
-    def must(ok, name):
-        if not ok:
-            raise ValueError(name)
+    def recent(k, m):
+        return fresh(get(k), now, m)
 
     def event(k, attr):
         nonlocal sun_missing
@@ -155,30 +167,43 @@ def inputs(hass, ids, now, baseline, cache=None):
         )
         return d if d > now else d + timedelta(days=1)
 
-    soc = num("soc", "%")
-    load = num("load")
+    def flag(k):
+        entity = get(k)
+        return {"on": True, "off": False}.get(entity.state) if entity else None
+
+    soc, load = critical_inputs(hass, ids, now)
     heater = num("heater")
-    must(valid(soc) and 0 <= soc <= 100 and fresh("soc", 10), "Battery level")
-    must(valid(load) and 0 <= load <= 50000 and fresh("load", 10), "Household load")
-    # Geyser is optional — use 0 if unavailable
+    breaker = get("breaker")
+    off = flag("breaker") is False
+    # Change-only meters can stay at zero all night. Never carry a positive
+    # reading forward, or infer zero from a missing/unavailable entity.
+    idle = off and heater == 0
     heater_known = (
-        valid(heater) and 0 <= heater <= min(15000, load + 500) and fresh("heater", 15)
+        valid(heater)
+        and 0 <= heater <= min(15000, load + 500)
+        and (idle or recent("heater", 15))
     )
     if not heater_known:
-        notes.append("Geyser power unavailable · using household load.")
+        if heater is None:
+            reason = "unavailable or wrong unit"
+        elif not recent("heater", 15):
+            reason = "out of date"
+        else:
+            reason = "outside the expected range"
+        notes.append(f"Geyser power {reason} · using household load.")
         heater = 0
     rise = event("rise", "next_rising")
     sunset = event("set", "next_setting")
     daytime = sunset < rise
     pv = num("pv")
-    pv_known = valid(pv) and 0 <= pv < 50000 and fresh("pv", 15)
+    pv_known = valid(pv) and 0 <= pv < 50000 and recent("pv", 15)
     if not pv_known:
         vals = [num(k) for k in ("pv1", "pv2")]
         pv = (
             sum(vals)
             if all(
-                valid(v) and v >= 0 and fresh(k, 15)
-                for k, v in zip(("pv1", "pv2"), vals)
+                valid(v) and v >= 0 and recent(k, 15)
+                for k, v in zip(("pv1", "pv2"), vals, strict=True)
             )
             else None
         )
@@ -189,22 +214,34 @@ def inputs(hass, ids, now, baseline, cache=None):
     elif not pv_known:
         pv = 0
         notes.append("Solar power unavailable · using forecast only.")
-    grid = num("grid") if fresh("grid", 10) else None
-    sg = num("signedGrid") if fresh("signedGrid", 10) else None
+    grid = num("grid") if recent("grid", 10) else None
+    sg = num("signedGrid") if recent("signedGrid", 10) else None
+    if grid is not None and grid < 0:
+        grid = None
     if grid is None and sg is not None:
         grid = max(0, -sg)
     if grid is None:
         notes.append("Grid import unknown.")
-    meter = num("energy", "Wh") if fresh("energy", 60) else None
+    # An idle cumulative meter may also report only when its total changes.
+    meter = num("energy", "Wh")
+    if not valid(meter) or meter < 0:
+        notes.append("Geyser energy unavailable or wrong unit.")
+        meter = None
+    elif not idle and not recent("energy", 60):
+        notes.append("Geyser energy out of date.")
+        meter = None
     used = (
         meter - baseline
-        if valid(baseline) and valid(meter) and 0 <= meter - baseline < 30000
+        if valid(baseline)
+        and baseline >= 0
+        and valid(meter)
+        and 0 <= meter - baseline < 30000
         else None
     )
 
     def solar(k):
         n = num(k, "Wh")
-        if not (valid(n) and 0 <= n < 200000 and fresh(k, 1080)):
+        if not (valid(n) and 0 <= n < 200000 and recent(k, 1080)):
             return None, None
         state = get(k)
         reported = getattr(state, "last_reported", None) or state.last_updated
@@ -240,23 +277,17 @@ def inputs(hass, ids, now, baseline, cache=None):
         return d.hour * 60 + d.minute + d.second / 60
 
     fpow = num("forecastPower")
-    if not (valid(fpow) and 0 <= fpow < 50000 and fresh("forecastPower", 120)):
+    if not (valid(fpow) and 0 <= fpow < 50000 and recent("forecastPower", 120)):
         fpow = None
 
-    if used is None:
-        if not heater_known:
-            notes = [msg for msg in notes if not msg.startswith("Geyser power")]
-            notes.append("Geyser readings unavailable · using household load.")
-        else:
-            notes.append("Daily geyser energy estimated.")
+    if meter is not None and used is None:
+        if valid(baseline):
+            notes.append("Geyser meter changed unexpectedly · daily energy estimated.")
+        elif not idle:
+            notes.append("No midnight reading · daily geyser energy estimated.")
     if sun_missing:
         fpow = None
 
-    def flag(k):
-        entity = get(k)
-        return {"on": True, "off": False}.get(entity.state) if entity else None
-
-    breaker = get("breaker")
     changed = getattr(breaker, "last_changed", None)
     return {
         "breaker": flag("breaker"),
@@ -358,7 +389,9 @@ class Forecast(SensorEntity):
         self.next_train = self.next_meter = 0
         self.midnight = None
         self.baseline = None
-        self._last_inputs = None
+        self._children = set()
+        self._expiry = None
+        self._unsubscribe = None
         self.snapshot = None
         self._attr_native_value = None
         self._attr_extra_state_attributes = {}
@@ -370,10 +403,49 @@ class Forecast(SensorEntity):
         self.async_on_remove(
             async_track_time_interval(self.hass, self.tick, timedelta(minutes=1))
         )
+        self._watch_inputs()
         self.hass.async_create_task(self.tick())
+
+    def _watch_inputs(self):
+        if self._unsubscribe:
+            self._unsubscribe()
+        self._unsubscribe = async_track_state_change_event(
+            self.hass, [self.ids["soc"], self.ids["load"]], self._input_changed
+        )
+
+    async def _input_changed(self, event):
+        # React to loss/recovery immediately. Other changes use the minute tick
+        # so a fast power meter cannot perpetually restart the forecast.
+        if self.closed:
+            return
+        try:
+            critical_inputs(self.hass, self.ids, datetime.now(UTC))
+        except ValueError as err:
+            if self.snapshot:
+                self.samples = []
+                self.invalidate()
+                self.publish("Check " + str(err), None, None)
+            return
+        if self.snapshot is None:
+            await self.tick()
+
+    def _cancel_expiry(self):
+        if self._expiry is not None:
+            self._expiry.cancel()
+            self._expiry = None
+
+    def _expire(self):
+        self._expiry = None
+        if not self.closed and self.snapshot and self.active() is None:
+            self.invalidate()
+            self.publish("Waiting for a fresh forecast", None, None)
 
     async def async_will_remove_from_hass(self):
         self.closed = True
+        self._cancel_expiry()
+        if self._unsubscribe:
+            self._unsubscribe()
+            self._unsubscribe = None
         self.snapshot = None
         for svc in ("configure", "can_run"):
             if self.hass.services.has_service(DOMAIN, svc):
@@ -405,7 +477,6 @@ class Forecast(SensorEntity):
                 "pending",
                 "next",
                 "revision",
-                "night",
                 "overnight",
                 "nights",
                 "meter",
@@ -448,7 +519,10 @@ class Forecast(SensorEntity):
                 if "sun_cache" in self.data:
                     data["sun_cache"] = self.data["sun_cache"]
             await self.store.async_save(data)
+            reassigned = self.ids != ids
             self.ids, self.settings, self.data = ids, merged, data
+            if reassigned and self._unsubscribe and not self.closed:
+                self._watch_inputs()
             self.samples = []
             self.midnight = None
             self.next_meter = self.next_train = 0
@@ -456,7 +530,8 @@ class Forecast(SensorEntity):
         await self.tick()
 
     def invalidate(self):
-        self.snapshot = self._last_inputs = None
+        self._cancel_expiry()
+        self.snapshot = None
         self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
             "v": 5,
             "ts": None,
@@ -468,11 +543,12 @@ class Forecast(SensorEntity):
 
     def active(self):
         snap = self.snapshot
-        if (
-            self.closed
-            or not snap
-            or not 0 <= datetime.now(UTC).timestamp() - snap[0] <= 125
-        ):
+        now = datetime.now(UTC)
+        if self.closed or not snap or not 0 <= now.timestamp() - snap[0] <= MAX_AGE:
+            return None
+        try:
+            critical_inputs(self.hass, self.ids, now)
+        except ValueError:
             return None
         return snap
 
@@ -514,7 +590,7 @@ class Forecast(SensorEntity):
             "inputs": x,
             "overnight": report(self.data),
             "status": status,
-            "ts": int(datetime.now(UTC).timestamp()),
+            "ts": self.snapshot[0] if forecast else int(datetime.now(UTC).timestamp()),
             "settings": self.settings,
             "ids": self.ids,
             "profile": profile,
@@ -541,6 +617,14 @@ class Forecast(SensorEntity):
         self._attr_native_value = forecast["expected"]["low"] if forecast else None
         self._attr_extra_state_attributes = {"engine": engine}
         self.async_write_ha_state()
+        for child in tuple(self._children):
+            child.update_from(engine)
+        self._cancel_expiry()
+        if forecast:
+            delay = engine["ts"] + MAX_AGE + 1 - datetime.now(UTC).timestamp()
+            self._expiry = asyncio.get_running_loop().call_later(
+                max(0, delay), self._expire
+            )
 
     async def process(self):
         now = datetime.now(ZONE)
@@ -636,7 +720,7 @@ class Forecast(SensorEntity):
             and x["used"] is not None
         ):
             inferred = (x["used"] - previous) * 60
-            if 300 < inferred <= min(15000, x["raw"]):
+            if x["breaker"] is not False and 300 < inferred <= min(15000, x["raw"]):
                 x["heater"] = inferred
                 x["raw"] -= inferred
         if x["used"] is None or (previous is not None and x["used"] < previous - 50):
@@ -721,6 +805,19 @@ class Forecast(SensorEntity):
             s10,
             surplus_info,
         ) = await self.hass.async_add_executor_job(_compute_all)
+        # A sensor may disappear or the entry may unload while the executor
+        # works. Never bring a stale forecast back to life on completion.
+        if self.closed:
+            return
+        finished = datetime.now(UTC)
+        try:
+            critical_inputs(self.hass, self.ids, finished)
+            if not 0 <= finished.timestamp() - ts <= MAX_AGE:
+                raise ValueError("forecast age")
+        except ValueError as err:
+            self.invalidate()
+            self.publish("Check " + str(err), None, None)
+            return
         self.data.pop("overnight", None)
         self.data.update(night_data)
         track(self.data, minute, x["soc"], x["grid"], forecast["expected"])
@@ -738,7 +835,6 @@ class Forecast(SensorEntity):
             night_load=night_load_avg(profile),
             solar_compare=solar_vs_forecast(x, profile, self.settings),
         )
-        self._last_inputs = x
         self.snapshot = (ts, x, self.settings, profile)
         self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
             "v": 5,
@@ -749,102 +845,10 @@ class Forecast(SensorEntity):
         self.publish("Running", forecast, x)
 
 
-class SurplusSensor(SensorEntity):
-    """Expose a forecast-based surplus budget horizon as its own sensor."""
+class DerivedSensor(SensorEntity):
+    """Update the five public sensors atomically with every engine publication."""
 
     _attr_should_poll = False
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def __init__(self, parent, key, name, unit, device_info):
-        self._parent = parent
-        self._key = key
-        self._attr_name = name
-        self._attr_unique_id = f"solar_sentinel_surplus_{key}"
-        self._attr_native_unit_of_measurement = unit
-        self._attr_icon = "mdi:solar-power"
-        self._attr_device_info = device_info
-        self._attr_native_value = None
-
-    async def async_added_to_hass(self):
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
-        )
-        self._update()
-
-    async def _tick(self, _):
-        self._update()
-
-    def _update(self):
-        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get(
-            "engine", {}
-        )
-        if engine.get("status") != "Running":
-            if self._attr_native_value is not None:
-                self._attr_native_value = None
-                self.async_write_ha_state()
-            return
-        table = engine.get("surplus_table") or {}
-        key = {"next_hour": "1h", "sunset": "sunset"}.get(self._key, self._key)
-        val = table.get(key)
-        if val != self._attr_native_value:
-            self._attr_native_value = val
-            self.async_write_ha_state()
-
-
-class GaugeSensor(SensorEntity):
-    """Expose a gauge power metric (PV Surplus Now, Spare Solar Next Hour)."""
-
-    _attr_should_poll = False
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "W"
-    _attr_icon = "mdi:solar-power-variant"
-
-    def __init__(self, parent, gauge_key, name, unique_id, device_info):
-        self._parent = parent
-        self._gauge_key = gauge_key
-        self._attr_name = name
-        self._attr_unique_id = unique_id
-        self._attr_device_info = device_info
-        self._attr_native_value = None
-
-    async def async_added_to_hass(self):
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
-        )
-        self._update()
-
-    async def _tick(self, _):
-        self._update()
-
-    def _update(self):
-        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get(
-            "engine", {}
-        )
-        if engine.get("status") != "Running":
-            if self._attr_native_value is not None:
-                self._attr_native_value = None
-                self.async_write_ha_state()
-            return
-        gauges = engine.get("gauges") or {}
-        val = (gauges.get(self._gauge_key) or {}).get("w")
-        if val != self._attr_native_value:
-            self._attr_native_value = val
-            self.async_write_ha_state()
-
-
-class GridTimeSensor(SensorEntity):
-    """Minutes until grid threshold is expected."""
-
-    _attr_should_poll = False
-    _attr_name = "Time Until Grid"
-    _attr_unique_id = "solar_sentinel_time_until_grid"
-    _attr_device_class = SensorDeviceClass.DURATION
-    _attr_native_unit_of_measurement = "min"
-    _attr_icon = "mdi:timer-outline"
 
     def __init__(self, parent, device_info):
         self._parent = parent
@@ -853,21 +857,58 @@ class GridTimeSensor(SensorEntity):
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        self.async_on_remove(
-            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
-        )
-        self._update()
+        self._parent._children.add(self)
+        self.async_on_remove(lambda: self._parent._children.discard(self))
+        if self._parent.active():
+            self.update_from(self._parent._attr_extra_state_attributes["engine"])
 
-    async def _tick(self, _):
-        self._update()
-
-    def _update(self):
-        engine = getattr(self._parent, "_attr_extra_state_attributes", {}).get(
-            "engine", {}
-        )
-        result = engine.get("result") or {}
-        expected = result.get("expected") or {}
-        val = expected.get("grid")
-        if val != self._attr_native_value:
-            self._attr_native_value = val
+    def update_from(self, engine):
+        value = self.measurement(engine) if engine.get("status") == "Running" else None
+        if value != self._attr_native_value:
+            self._attr_native_value = value
             self.async_write_ha_state()
+
+
+class SurplusSensor(DerivedSensor):
+    """Retain existing entity IDs used in external dashboards and automations."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:solar-power"
+
+    def __init__(self, parent, key, name, unit, device_info):
+        super().__init__(parent, device_info)
+        self._key = "1h" if key == "next_hour" else key
+        self._attr_name = name
+        self._attr_unique_id = f"solar_sentinel_surplus_{key}"
+        self._attr_native_unit_of_measurement = unit
+
+    def measurement(self, engine):
+        return (engine.get("surplus_table") or {}).get(self._key)
+
+
+class GaugeSensor(DerivedSensor):
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "W"
+    _attr_icon = "mdi:solar-power-variant"
+
+    def __init__(self, parent, gauge_key, name, unique_id, device_info):
+        super().__init__(parent, device_info)
+        self._key = gauge_key
+        self._attr_name = name
+        self._attr_unique_id = unique_id
+
+    def measurement(self, engine):
+        return ((engine.get("gauges") or {}).get(self._key) or {}).get("w")
+
+
+class GridTimeSensor(DerivedSensor):
+    _attr_name = "Time Until Grid"
+    _attr_unique_id = "solar_sentinel_time_until_grid"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = "min"
+    _attr_icon = "mdi:timer-outline"
+
+    def measurement(self, engine):
+        return ((engine.get("result") or {}).get("expected") or {}).get("grid")

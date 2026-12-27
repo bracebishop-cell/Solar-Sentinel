@@ -283,7 +283,7 @@ def test_surplus_reserves_battery_topup_and_learned_factor():
 def test_surplus_units_average_watts():
     p = M.train({}, IDS, CFG, NOW)
     _, d = M.surplus_detail(make_x(minute=720, soc=95, pv=3000, rem=12000), CFG, p)
-    for k, row in d["horizons"].items():
+    for row in d["horizons"].values():
         if row["minutes"]:
             avg = row["surplus_wh"] * 60 / row["minutes"]
             assert 0 <= avg - row["w"] < 10.5 or row["w"] == CFG["inverterLimit"]
@@ -622,3 +622,70 @@ def test_actual_helpers_manual_timer_and_reboot():
     assert M.calculate(x, CFG, p)["heat"]["state"] == "Check run"
     x.update(autoSeen=True, ranToday=False, minute=1030)
     assert M.calculate(x, CFG, p)["heat"]["state"] == "Run recorded"
+
+
+def test_forecast_samples_capture_partial_daylight_without_night_hours():
+    p = M.train({}, IDS, CFG, NOW)
+    p["solarAccuracy"]["learned"] = 0.8
+    saved = {}
+    for hour in (2, 4, 17, 18):
+        x = dict(
+            make_x(minute=hour * 60 + 45, sunrise=325, sunset=1100, predawn=hour < 5),
+            rem_known=True,
+        )
+        M.record_solar(saved, NOW.replace(hour=hour, minute=45), x, p, CFG)
+    assert set(saved) == {str(int(NOW.replace(hour=h).timestamp())) for h in (5, 18)}
+    for pair in saved.values():
+        original, adaptive = pair["today"]
+        assert 0 < adaptive <= original <= CFG["pvPeak"] * 35 / 60
+
+
+def test_missing_helper_does_not_credit_manual_energy_as_daily_run():
+    p = M.train({}, IDS, CFG, NOW)
+    x = morning(minute=720, soc=90, used=4500, ranToday=None)
+    heat = M.schedule(x, CFG, p)
+    assert heat["unverified"] and heat["scheduled"]
+    assert not M.schedule(dict(x, autoSeen=True), CFG, p)["scheduled"]
+
+
+def test_load_service_does_not_approve_overnight_extension_into_daylight():
+    p = M.train({}, IDS, CFG, NOW)
+    for minute in (1380, 15):
+        x = make_x(minute=minute, predawn=minute < 300, pv=0)
+        until_rise = (300 - minute) % 1440
+        assert M.can_run(x, CFG, p, 100, until_rise)["morning_soc"] is not None
+        result = M.can_run(x, CFG, p, 100, until_rise + 1)
+        assert not result["ok"] and "sunrise" in result["message"]
+
+
+def test_chart_aligns_power_to_interval_start_and_charge_to_interval_end():
+    x = morning()
+    p = M.train({}, IDS, CFG, NOW)
+    traces = {}
+    res = M.calculate(x, CFG, p, trace=traces)
+    tr = traces["expected"]
+    for length, offsets in ((1, [0, 1]), (15, [0, 15]), (17, [0, 15, 17])):
+        sample = {k: v[:length] for k, v in traces.items()}
+        series = V.build_series(x, CFG, p, NOW.replace(hour=9), res, sample)
+        assert [(t - series["t"][0]) // 60 for t in series["t"]] == offsets
+        assert all(len(s) == len(offsets) for s in series["soc"].values())
+        assert series["soc"]["expected"][-1] == round(tr[length - 1][1], 1)
+        if length == 17:
+            assert series["pv_w"][1] == round(tr[15][2])
+            assert series["soc"]["expected"][1] == round(tr[14][1], 1)
+
+
+def test_held_load_scoring_credits_observations_before_reduction_only():
+    import importlib
+
+    learning = importlib.import_module("solar_sentinel_testpkg.learning")
+    row = dict(clean=True, imported=False, risk=False, rise=420)
+    for label in ("expected", "typical"):
+        for suffix in ("4", "Rise", "Low"):
+            row[label + suffix] = 1.5
+    nights = [dict(row, reduced=t) for t in (360, 400, 430, False)]
+    report = learning.report({"nights": nights})
+    assert report["expected4"]["n"] == 3
+    assert report["expectedRise"]["n"] == 2
+    assert report["expectedLow"]["n"] == 1
+    assert report["typicalLow"]["n"] == 4

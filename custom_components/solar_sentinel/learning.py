@@ -73,6 +73,7 @@ def overnight(data, minute, x, forecast, traces, profile):
         imported=check["imported"],
         risk=check["risk"],
         reduced=check["reduced"],
+        rise=check["rise"],
         deadline=check["deadline"],
         applied=check["applied"],
         clean=not check["imported"] and not check["uncertain"],
@@ -98,13 +99,21 @@ def report(data):
         ),
         "changed": sum(bool(r["reduced"]) for r in rows),
     }
+    # A later load reduction cannot invalidate an earlier observation.
+    # Legacy rows without a sunrise timestamp keep the conservative cutoff.
+    def eligible(row, name, metric):
+        if name == "typical" or not row["reduced"]:
+            return True
+        cutoff = {"4": 360, "Rise": row.get("rise", 840), "Low": 840}
+        return row["reduced"] > cutoff[metric]
+
     for name in ("expected", "typical"):
         for metric in ("4", "Rise", "Low"):
             k = name + metric
             errors = [
                 r[k]
                 for r in rows
-                if r["clean"] and (name == "typical" or not r["reduced"])
+                if r["clean"] and eligible(r, name, metric)
             ]
             if errors:
                 result[k] = dict(

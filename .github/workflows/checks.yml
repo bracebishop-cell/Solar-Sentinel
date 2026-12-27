@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable tag matching the manifest and release notes, e.g. v4.2.1
+        description: Stable tag matching the manifest and release notes
         type: string
         required: true
 permissions:
@@ -27,23 +27,26 @@ jobs:
       - run: python tests/adapter_checks.py
       - run: node --check custom_components/solar_sentinel/www/solar-sentinel.js
       - run: python tests/browser_checks.py
+      - name: Validate the package and dashboard configuration
+        run: python tests/check_package.py
 
   release:
     name: Build and publish stable release
     needs: checks
-    # Publish v4.2.1 only for this release workflow update.
-    # Future releases require an explicit manual run on main.
+    # Only explicit release commits on main or manual releases may publish.
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.event.before == '1b5cf564519eeecee14c71e870252cc355f995dd'))
+       (github.event_name == 'push' &&
+        startsWith(github.event.head_commit.message, 'Release Solar Sentinel v')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     concurrency: solar-sentinel-stable-release
     env:
-      TAG: ${{ inputs.tag || 'v4.2.1' }}
+      REQUESTED_TAG: ${{ inputs.tag }}
+      SUBJECT: ${{ github.event.head_commit.message }}
       TARGET: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -53,12 +56,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$TARGET"
-          python3 tools/build_release.py "$TAG"
-          sha256sum -c "Solar-Sentinel-$TAG.zip.sha256"
-          if [[ "$TAG" == v4.2.1 ]]; then
-            echo 'ed363c2b1b332afbaa741d88beb7eeee69fc4411e59447c0d813b9381c73167f  Solar-Sentinel-v4.2.1.zip' | sha256sum -c -
+          TAG="$(python3 tools/build_release.py --tag)"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            test "${SUBJECT%%$'\n'*}" = "Release Solar Sentinel $TAG"
+          else
+            test "$REQUESTED_TAG" = "$TAG"
           fi
           test -s "releases/$TAG.md"
+          python3 tools/build_release.py "$TAG"
+          sha256sum -c "Solar-Sentinel-$TAG.zip.sha256"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
       - name: Publish tag, notes, ZIP and SHA-256
         env:
           GH_TOKEN: ${{ github.token }}

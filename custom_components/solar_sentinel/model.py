@@ -182,7 +182,7 @@ def solar_selection(history, tables, day, c, learned, trained):
                 continue
             # Give each actual hour one vote even when both horizons exist.
             errors = [(abs(a - pv), abs(b - pv)) for a, b in pairs.values()]
-            first, second = zip(*errors)
+            first, second = zip(*errors, strict=True)
             samples.append((pv, sum(first) / len(errors), sum(second) / len(errors)))
         if len(samples) < 3:
             continue
@@ -240,16 +240,25 @@ def record_solar(history, now, x, p, c):
                     min(cap, raw),
                     min(cap, raw * learned),
                 )
-    # Forecast the next complete daylight hour at least 10 minutes ahead.
+    # Record the next hour including partial daylight at sunrise or sunset.
     target = (minute // 60 + 1) * 60
     if (
         40 <= minute % 60 <= 50
-        and x["sunrise"] <= minute
-        and target + 60 <= x["sunset"]
+        and target + 60 > x["sunrise"]
+        and target < x["sunset"]
         and x.get("rem_known")
     ):
 
         def estimate(factor):
+            if x["predawn"]:
+                # Match the overnight forecast's allocation over the full day.
+                weights, total = solar_weights(active_shape(p), x["sunrise"], x["sunset"])
+                hour = target // 60
+                daylight = min(60, target + 60 - x["sunrise"], x["sunset"] - target)
+                return min(
+                    c.get("pvPeak", 12000) * daylight / 60,
+                    weights[hour] * x["rem"] * factor / total,
+                )
             curve, _, _ = forecast_daylight_curve(
                 x, dict(c, weather=100), dict(p, factor=factor)
             )
@@ -460,7 +469,6 @@ def active_shape(p):
 
 def heating(x, p):
     """Reserve one daily cycle, retaining partial usage across heater pauses."""
-    start = x["minute"] + 1440 * int(x["predawn"])
     running = x["heater"] > 300
     used = x.get("used")
     cycle = p["cycle"]
@@ -484,23 +492,7 @@ def heating(x, p):
         state = "Paused"
     else:
         state = "Pending"
-    at = start if running else max(start, p["heatAt"] + 1440 * int(x["predawn"]))
-    # Late missing meter data has two plausible outcomes. Only the cautious
-    # path reserves a second possible cycle once today's heating window passed.
-    late = (
-        unknown
-        and not running
-        and x["minute"] >= p["heatAt"] + 60 * cycle / max(1, p["heaterW"])
-    )
-    return dict(
-        state=state,
-        uncertain=unknown and remaining > 0,
-        at=at,
-        remaining=remaining,
-        expected=0 if late else remaining,
-        running=running,
-        cycle=cycle,
-    )
+    return dict(state=state, remaining=remaining)
 
 
 # Read-only model of the smart breaker schedule, in local minutes.
@@ -511,7 +503,6 @@ LAST_START = OFF - AUTO_MIN
 
 def schedule(x, c, p):
     """A manual timer does not satisfy the separate daily automatic run."""
-    info = heating(x, p)
     start = x["minute"]
     switch = x.get("breaker")
     auto = x.get("autoRun")
@@ -519,13 +510,9 @@ def schedule(x, c, p):
     on = switch is True or x["heater"] > 300
     manual = on and auto is False
     active = on and not manual
-    # Old or unmapped installations can still use their daily energy estimate.
-    assumed = (
-        ran is None
-        and not manual
-        and info["state"] == "Complete"
-        and (start >= NOON or "ranToday" not in x)
-    )
+    # A daily meter includes manual runs. Only legacy payloads without a
+    # helper field rely on it. An unavailable HA helper is explicitly None.
+    assumed = "ranToday" not in x and not manual and heating(x, p)["state"] == "Complete"
     done = (
         ran is True or (active and auto is True) or assumed or x.get("autoSeen", False)
     )
@@ -599,7 +586,7 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
         for h, v in enumerate(p["home"])
     ]
     profile = shape or active_shape(p)
-    curve, source, target = forecast_daylight_curve(x, c, p)
+    curve, source, target = forecast_daylight_curve(x, c, p, profile)
     _, total = solar_weights(profile, rise, sunset)
     next_energy = (x["tom"] if day else x["rem"]) * p["factor"] * c["weather"] / 100
     pv_cap = c.get("pvPeak", 12000)
@@ -936,7 +923,7 @@ SURPLUS_HORIZONS = (
 )
 
 
-def forecast_daylight_curve(x, c, p):
+def forecast_daylight_curve(x, c, p, shape=None):
     """Uncurtailed forecast PV (W) for each minute from now to sunset today.
 
     The learned/default hourly solar shape is scaled so that its integral from now to
@@ -956,7 +943,7 @@ def forecast_daylight_curve(x, c, p):
     sunset = x.get("sunset", 1080)
     if x.get("predawn") or minute < sunrise or minute >= sunset:
         return [], "night", 0.0
-    shape = active_shape(p)
+    shape = shape or active_shape(p)
     factor = p.get("factor", 1)
     factor = factor if valid(factor) and factor > 0 else 1
     weather = c.get("weather", 100) / 100
@@ -1186,7 +1173,10 @@ def can_run(x, c, p, watts, minutes):
             **result,
             "message": "Requested duration extends beyond the noon forecast",
         }
-    if x["predawn"] and x["minute"] + minutes > x["sunrise"]:
+    # Overnight projections end at noon and cannot verify the following
+    # afternoon's cycle. Apply the same restriction on both sides of midnight.
+    next_rise = x["sunrise"] + (0 if x["predawn"] else 1440)
+    if (x["predawn"] or x["minute"] >= x["sunset"]) and x["minute"] + minutes > next_rise:
         return {
             **result,
             "message": "Recheck after sunrise for the daily geyser window",
