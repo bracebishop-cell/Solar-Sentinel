@@ -689,3 +689,67 @@ def test_held_load_scoring_credits_observations_before_reduction_only():
     assert report["expectedRise"]["n"] == 2
     assert report["expectedLow"]["n"] == 1
     assert report["typicalLow"]["n"] == 4
+
+
+def test_solar_mode_is_shared_independent_of_adaptive_load_and_safe_before_training():
+    for invalid in ("ha", "", True, 1, {}, None):
+        try:
+            M.validate(IDS, dict(CFG, solarMode=invalid))
+        except ValueError as exc:
+            assert "solarMode" in str(exc)
+        else:
+            raise AssertionError(f"Unexpected solar mode accepted {invalid!r}")
+
+    adaptive = dict(CFG, solarMode="adaptive", adaptive=False)
+    M.validate(IDS, adaptive)
+    untrained = M.train({}, IDS, adaptive, NOW)
+    assert untrained["solarAccuracy"]["mode"] == "adaptive"
+    assert untrained["solarAccuracy"]["selected"] == "original"
+    assert untrained["factor"] == 1
+    start = int(NOW.replace(hour=0).timestamp())
+    rows = {id_: [] for id_ in IDS.values()}
+    for d in range(1, 6):
+        for h in (10, 11, 12):
+            ts = start - d * 86400 + h * 3600
+            for k, v in (("pv", 800), ("soc", 65), ("forecastPower", 1000)):
+                rows[IDS[k]].append(dict(start=ts, min=v, mean=v, max=v))
+    trained = M.train(rows, IDS, adaptive, NOW)
+    assert trained["factor"] == 0.8
+    assert trained["solarAccuracy"]["selected"] == "adaptive"
+    assert trained["solarAccuracy"]["automatic"] == "original"
+    assert trained["solarSpread"] == 0.12
+    # A preview or switch back to automatic must not mutate the shared snapshot.
+    auto = M.with_solar_mode(trained, CFG)
+    assert auto["factor"] == 1 and auto["solarSpread"] == 0.3
+    assert trained["factor"] == 0.8
+    assert trained["solarAccuracy"]["selected"] == "adaptive"
+    history = {str(r["start"]): {"today": [1000, 800]} for r in rows[IDS["pv"]]}
+    forced = M.train(rows, IDS, dict(CFG, solarMode="original"), NOW, history)
+    assert forced["factor"] == 1
+    assert forced["solarAccuracy"]["automatic"] == "adaptive"
+    assert forced["solarAccuracy"]["selected"] == "original"
+    assert forced["solarAccuracy"]["adaptive"] == 0
+    assert M.with_solar_mode(forced, CFG)["factor"] == 0.8
+
+
+def test_tomorrow_peak_uses_full_day_shape_even_before_sunrise():
+    p = M.train({}, IDS, CFG, NOW)
+    shape = [0] * 24
+    shape[4], shape[9], shape[15] = 9000, 1000, 3000
+    profile = dict(p, factor=0.8, shapeSource="learned", shape=shape)
+    settings = dict(CFG, weather=50)
+    result = {"expected": {"morning_full": None}}
+
+    def outlook(**changes):
+        x = dict(make_x(tom=10000), **changes)
+        return M.tomorrow_outlook(x, profile, settings, result)
+
+    assert outlook()["solar_kwh"] == 4
+    assert outlook()["peak_kw"] == 3
+    assert outlook(predawn=True, minute=30, rem=2500)["peak_kw"] == 3
+    assert outlook(tom=0)["peak_kw"] == 0
+    assert outlook(tom=None)["peak_kw"] is None
+    assert outlook(tom_known=False)["peak_kw"] is None
+    assert outlook(sun_missing=True)["peak_kw"] is None
+    settings["pvPeak"] = 2400
+    assert outlook()["peak_kw"] == 2.4

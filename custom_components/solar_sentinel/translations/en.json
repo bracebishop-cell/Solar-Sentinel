@@ -44,6 +44,8 @@
           "grid": "Grid import",
           "signedGrid": "Signed grid",
           "soc": "Battery level",
+          "batteryPower": "Battery power (negative while charging)",
+          "gridVoltage": "Grid voltage (V)",
           "rise": "Sunrise",
           "set": "Sunset",
           "sun": "Sun",

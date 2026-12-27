@@ -345,6 +345,44 @@ async def regressions():
     def read(baseline=401000):
         return m.inputs(h, s.ids, Clock.clock, baseline)
 
+    # The dashboard export shows 1,985 W grid import, 1,100 W household
+    # demand and -795 W measured at the battery. Preserve that signed meter
+    # reading rather than treating the full 885 W difference as charge.
+    assert read()["battery_w"] is None and read()["grid_present"] is None
+    h.states[s.ids["pv"]].state = "0"
+    h.states[s.ids["load"]].state = "1.100"
+    h.states[s.ids["grid"]].state = "1985"
+    assert read()["grid_present"] is True
+    h.states[s.ids["grid"]].last_updated -= timedelta(minutes=3)
+    assert read()["grid_present"] is None
+    h.states[s.ids["grid"]].last_updated = Clock.clock
+    battery = h.states[s.ids["batteryPower"]] = NS(
+        state="-0.795", attributes={"unit_of_measurement": "kW"}, last_updated=Clock.clock
+    )
+    voltage = h.states[s.ids["gridVoltage"]] = NS(
+        state="235.7", attributes={"unit_of_measurement": "V"}, last_updated=Clock.clock
+    )
+    x = read()
+    assert x["battery_w"] == -795 and x["raw"] == 1100
+    assert x["grid_voltage"] == 235.7 and x["grid_present"] is True
+    h.states[s.ids["grid"]].state = "0"
+    battery.attributes["unit_of_measurement"] = "W"
+    battery.state = "975"
+    assert read()["grid_present"] is True and read()["battery_w"] == 975
+    voltage.state = battery.state = "0"
+    assert read()["grid_present"] is False and read()["battery_w"] == 0
+    voltage.state = "45"
+    assert read()["grid_present"] is None
+    voltage.state = "230"
+    voltage.last_updated = battery.last_updated = Clock.clock - timedelta(minutes=3)
+    assert read()["battery_w"] is None and read()["grid_present"] is None
+    voltage.last_reported = battery.last_reported = Clock.clock
+    assert read()["battery_w"] == 0 and read()["grid_present"] is True
+    voltage.attributes["unit_of_measurement"] = "A"
+    battery.attributes["unit_of_measurement"] = "Wh"
+    assert read()["battery_w"] is None and read()["grid_voltage"] is None
+    h.sample()
+
     for key in ("heater", "energy"):
         h.states[s.ids[key]].last_updated -= timedelta(hours=20)
     breaker = NS(state="off", attributes={})
@@ -369,6 +407,17 @@ async def regressions():
     h.sample()
     await s.async_added_to_hass()
     await h.task
+    # Switching sources reuses the cached corrections even when recorder
+    # training is not due. Accuracy history survives selection and restart.
+    minute = int(Clock.clock.timestamp() / 60)
+    s.data["scores"] = [[minute - 1, 61, 60, False, False]]
+    s.data["profile"]["solarAccuracy"].update(learned=0.8, automatic="original")
+    for mode, kwh in [("adaptive", 16.8), ("original", 21), ("auto", 21)]:
+        await s.apply_settings({}, {"solarMode": mode})
+        assert s.last["status"] == "Running"
+        assert s.last["tomorrow"]["solar_kwh"] == kwh
+        assert s.last["scores"]["samples"] == 1
+        assert m.Forecast(s.store, s.store.value, {}).settings["solarMode"] == mode
     children = [
         m.SurplusSensor(s, "next_hour", "test", "W", {}),
         m.SurplusSensor(s, "sunset", "test", "W", {}),
@@ -445,7 +494,7 @@ async def morning_load():
     old = {
         k: v
         for k, v in m.DEFAULT_IDS.items()
-        if k not in ("breaker", "autoRun", "ranToday")
+        if k not in ("breaker", "autoRun", "ranToday", "batteryPower", "gridVoltage")
     }
     profile = m.train({}, m.DEFAULT_IDS, m.DEFAULTS, Clock.clock)
     s = m.Forecast(Store(), dict(ids=old, profile=profile, revision=2), {})

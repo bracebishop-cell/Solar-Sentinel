@@ -41,6 +41,7 @@ from .model import (
     train,
     valid,
     validate,
+    with_solar_mode,
 )
 from .visuals import (
     best_windows,
@@ -218,10 +219,31 @@ def inputs(hass, ids, now, baseline, cache=None):
     sg = num("signedGrid") if recent("signedGrid", 10) else None
     if grid is not None and grid < 0:
         grid = None
+    grid_key = "grid"
     if grid is None and sg is not None:
+        grid_key = "signedGrid"
         grid = max(0, -sg)
     if grid is None:
         notes.append("Grid import unknown.")
+    # Optional telemetry is display-only. This inverter reports negative
+    # battery power while charging and positive power while discharging.
+    battery_w = num("batteryPower") if recent("batteryPower", 2) else None
+    if not valid(battery_w) or abs(battery_w) > 50000:
+        battery_w = None
+    grid_voltage = num("gridVoltage", "V") if recent("gridVoltage", 2) else None
+    if not valid(grid_voltage) or not 0 <= grid_voltage <= 300:
+        grid_voltage = None
+    # Zero import does not mean an outage. On this 230 V system, avoid
+    # declaring the grid present or absent from ambiguous voltage readings.
+    grid_present = None
+    if grid_voltage is not None and grid_voltage >= 100:
+        grid_present = True
+    elif grid_voltage is not None and grid_voltage <= 10:
+        if not grid or not recent(grid_key, 2):
+            grid_present = False
+    elif grid_voltage is None and grid is not None and grid > 0 and recent(grid_key, 2):
+        grid_present = True
+
     # An idle cumulative meter may also report only when its total changes.
     meter = num("energy", "Wh")
     if not valid(meter) or meter < 0:
@@ -308,6 +330,10 @@ def inputs(hass, ids, now, baseline, cache=None):
         "pv": pv,
         "fpow": fpow,
         "grid": grid,
+        "battery_w": battery_w,
+        "grid_voltage": grid_voltage,
+        "grid_present": grid_present,
+        "grid_live_w": grid if recent(grid_key, 2) else None,
         "heater": heater,
         "used": used,
         "minute": now.hour * 60 + now.minute,
@@ -511,7 +537,22 @@ class Forecast(SensorEntity):
                 for k in ("heater", "energy", "autoRun", "ranToday", "breaker")
             ) and self.data.get("meter"):
                 data["meter"] = self.data["meter"]
-            if ids == self.ids:
+            # The two display-only inputs have no effect on learned history.
+            same_inputs = all(
+                ids[k] == self.ids[k]
+                for k in ids
+                if k not in ("batteryPower", "gridVoltage")
+            )
+            reuse = same_inputs and all(
+                merged[k] == self.settings[k] for k in merged if k != "solarMode"
+            )
+            # Changing the solar source reuses the current comparison and
+            # completed observations, but drops in-flight scoring windows.
+            if reuse:
+                for key in ("scores", "nights", "training"):
+                    if key in self.data:
+                        data[key] = self.data[key]
+            if same_inputs:
                 if all(merged[k] == self.settings[k] for k in ("ceiling", "pvPeak")):
                     data["solar_history"] = self.data.get("solar_history", {})
                     if "profile" in self.data:
@@ -523,9 +564,10 @@ class Forecast(SensorEntity):
             self.ids, self.settings, self.data = ids, merged, data
             if reassigned and self._unsubscribe and not self.closed:
                 self._watch_inputs()
-            self.samples = []
-            self.midnight = None
-            self.next_meter = self.next_train = 0
+            if not reuse:
+                self.samples = []
+                self.midnight = None
+                self.next_meter = self.next_train = 0
             self.invalidate()
         await self.tick()
 
@@ -678,9 +720,9 @@ class Forecast(SensorEntity):
                 _LOGGER.warning("Cannot load hourly statistics", exc_info=True)
             if ts - self.data.get("profile", {}).get("trained", 0) > 172800:
                 self.data["profile"] = train({}, self.ids, self.settings, now)
-        if "solarAccuracy" not in self.data.get("profile", {}):
-            # Pre-4.1 profiles have no independent comparison.
-            self.data["profile"] = dict(self.data["profile"], factor=1)
+        # Recorder outages leave a cached profile. Re-apply the selected
+        # source immediately when an administrator changes it.
+        self.data["profile"] = with_solar_mode(self.data["profile"], self.settings)
         if self.midnight != now.date() or ts >= self.next_meter:
             self.midnight = now.date()
             try:

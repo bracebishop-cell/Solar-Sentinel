@@ -192,6 +192,18 @@ with sync_playwright() as pw:
         )
         if os.getenv("SS_CAPTURE"):
             pg.screenshot(path=f"/tmp/active-{width}.png")
+        assert run("el('solarMode').value==='auto' && !el('solarMode').disabled")
+        for mode in ('original','adaptive','auto'):
+            run("""mode=>{
+              el('solarMode').value=mode;el('solarMode').dispatchEvent(new Event('change'));
+            }""",mode)
+            assert run("calls.at(-1).service_data.settings")=={"solarMode":mode}
+            run("""mode=>{
+              const e=structuredClone(engine);e.revision++;e.settings.solarMode=mode;
+              e.profile.solarAccuracy.selected=mode==='original'?'original':'adaptive';
+              frameUpdate(e);
+            }""",mode)
+            assert run("el('solarMode').value")==mode
         run("nav('solar')")
         assert run("el('pvTomorrow').textContent==='16.80 kWh'")
         run("e=>frameUpdate(e)", records[7])
@@ -234,6 +246,7 @@ with sync_playwright() as pw:
                 path=f"/tmp/plan-{width}.png"
             )
         assert not errors, errors
+        morning["inputs"]["battery_w"] = 758
         run("e=>{frameUpdate(e);nav('overview')}", morning)
         pg.wait_for_timeout(200)
         assert run(
@@ -252,7 +265,7 @@ with sync_playwright() as pw:
             "!el('future').querySelector('[stroke=\"#b496ff\"]') && !d.body.innerText.toLowerCase().includes('geyser')"
         )
         assert run(
-            "el('heatPlan').getClientRects().length===0 && !el('solarDetails').open && el('solarDetails').offsetWidth>0 && !el('headroom').checkVisibility()"
+            "el('heatPlan').getClientRects().length===0 && el('solarDetails').tagName==='SECTION' && el('headroom').checkVisibility()"
         )
         assert run("d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth")
         if os.getenv("SS_CAPTURE"):
@@ -260,7 +273,7 @@ with sync_playwright() as pw:
             if width == 390:
                 pg.set_viewport_size({"width": 390, "height": 1350})
                 pg.wait_for_timeout(500)
-                pg.screenshot(path="/tmp/Solar-Sentinel-4.2.2-Morning.png")
+                pg.screenshot(path="/tmp/Solar-Sentinel-4.3.0-Morning.png")
                 pg.set_viewport_size({"width": 390, "height": 900})
         run("nav('solar')")
         assert run(
@@ -270,13 +283,50 @@ with sync_playwright() as pw:
             "el('heatAdvice').textContent.includes('12:47') && el('cycleCard').hidden"
         )
         assert run("!el('solar').contains(el('solarDetails')) && !el('solar').contains(el('flux'))")
-        run("()=>{nav('overview');el('solarDetails').open=true}")
+        run("nav('overview')")
         assert run("el('flux').offsetWidth>0 && !d.body.innerText.toLowerCase().includes('geyser')")
         run("()=>{engine.inputs.soc=47;frameUpdate(engine)}")
-        assert run("el('batteryNow').textContent==='47%' && el('solarDetails').open")
+        assert run("el('batteryNow').textContent==='47%' && el('headroom').checkVisibility()")
         assert run(
             "el('headroom').offsetWidth>0 && d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth"
         )
+        assert run("el('ssTomVal').textContent==='24.69 kWh' && el('ssTomFacts').textContent.includes('kW')")
+        assert run("el('flux').dataset.mode==='discharging' && el('balance').textContent==='758 W'")
+        run("""()=>{
+          window.lastChart=el('future').querySelector('svg');
+          const sample=(state,unit)=>({state,attributes:{unit_of_measurement:unit},last_updated:new Date(Date.now()).toISOString()});
+          h.states[card.ids.batteryPower]=sample('-0.795','kW');
+          h.states[card.ids.gridVoltage]=sample('235.7','V');
+          h.states[card.ids.grid]=sample('1985','W');
+          card.update();
+        }""")
+        assert run("lastChart && lastChart===el('future').querySelector('svg')")
+        assert run("el('balanceLabel').textContent==='Charging' && el('balance').textContent==='795 W' && el('gridLine').dataset.grid==='import'")
+        assert run("d.querySelector('.engineBrand.running')!==null")
+        if os.getenv("SS_CAPTURE"):
+            pg.frame_locator("iframe").locator("#ssTomorrow").scroll_into_view_if_needed()
+            pg.evaluate("card.frame.contentWindow.scrollTo(0,d.body.scrollHeight)")
+            pg.wait_for_timeout(300)
+            pg.screenshot(path=f"/tmp/lower-{width}.png")
+            pg.frame_locator("iframe").locator("#solarDetails").screenshot(path=f"/tmp/details-{width}.png")
+        run("el('healthButton').click()")
+        assert run("el('health').open && el('checks').innerText.includes('Running') && el('checks').innerText.includes('Learning')")
+        if os.getenv("SS_CAPTURE"):
+            pg.screenshot(path=f"/tmp/health-{width}.png")
+        run("""()=>{
+          h.states[card.ids.batteryPower].state='0';
+          h.states[card.ids.grid].state='0';card.update();
+        }""")
+        assert run("el('gridLine').dataset.grid==='connected' && el('flux').dataset.mode==='idle'")
+        run("""()=>{
+          h.states[card.ids.batteryPower].state='unavailable';
+          h.states[card.ids.gridVoltage].state='0';card.update();
+        }""")
+        assert run("el('balance').textContent==='Unavailable' && el('flowGrid').innerText.includes('offline')")
+        run("""()=>{const e=structuredClone(engine);e.status='Update failed';frameUpdate(e)}""")
+        assert run("el('checks').innerText.includes('Error') && !d.querySelector('.engineBrand.running')")
+        run("()=>{el('closeHealth').click();nav('accuracy')}")
+        assert run("el('solarMode').disabled")
         run("nav('settings')")
         assert run("el('set-geyserWatts').value==='3000'")
         run("el('entityButton').click()")

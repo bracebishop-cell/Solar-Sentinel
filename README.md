@@ -1,4 +1,4 @@
-# Solar Sentinel 4.2
+# Solar Sentinel 4.3
 
 A local Home Assistant battery forecast for South Africa. See when to reduce the current load, how much more solar power you can use and how much charge to expect the next morning. Solar Sentinel never operates your geyser, battery or inverter.
 
@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.2.2** at the bottom of Settings. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v4.3.0** at the bottom of Settings. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -29,16 +29,18 @@ The breaker and two input booleans are optional read-only assignments. The defau
 
 Solar Sentinel only reads these entities. It cannot start the geyser, confirm water temperature or guarantee daily heating. Neither supplied automation forces a start on a low-solar day. The existing single-mode schedule can skip its 17:00 trigger if the 90-minute delay is still running.
 
-## Automatic solar selection
+## Solar forecast selection
 
-Overview shows current demand, the reduction deadline and the battery graph. Expand **Power flow and forecast details** below the graph for grid import, spare power, tomorrow’s outlook and the overnight range. Solar shows schedule guidance, energy left today and tomorrow’s full-day estimate in kWh. Accuracy shows the selected method, both error rates and the sample size. Settings holds the manual output adjustment.
+Overview shows current demand, the reduction deadline and the battery graph. **Power flow and forecast** stays visible below the graph. Tomorrow’s outlook gives daily energy in kWh and estimated peak power in kW using the hourly production curve and configured panel limit. The three battery lows assume the current load continues with different solar and household demand. Grid times indicate when the battery would reach the configured threshold. Solar shows schedule guidance, energy left today and tomorrow’s full-day estimate in kWh. Accuracy shows the selected method, both error rates and the sample size. Settings holds the manual output adjustment.
+
+In **Accuracy → Solar forecast source**, administrators can choose **Automatic**, **Home Assistant** or **Adaptive** for all devices. Automatic is the default. Home Assistant uses the provider forecast. Adaptive uses the learned correction once there are three suitable days and falls back to Home Assistant until then. Switching keeps completed comparisons. This setting is independent of adaptive household demand.
 
 Solar Sentinel compares the Home Assistant forecast with an adaptive version. The correction uses the median actual-to-forecast ratio from at least three suitable days in the last 14 days. It needs hourly history for solar power, forecast power and battery charge. If these readings are missing, the original forecast is used.
 
 - The integration saves paired estimates before the measured hour. It uses the latest available forecast after sunset for tomorrow and a next-hour forecast saved 10 to 20 minutes ahead. Both use the same solar shape and panel limit.
 - On the last 14 completed local days, it checks both against measured hourly solar production. Missing hours and hours that reached within two percentage points of the charge ceiling are excluded. Each day needs at least three usable hours.
 - Error is the sum of absolute errors divided by total measured production, shown as a percentage. When both horizons cover an hour, their errors are averaged for that hour. Smaller is better.
-- Home Assistant is the default until five qualifying days have been scored. Adaptive takes over only when its error is lower. Ties, insufficient data and zero total production favour Home Assistant. Comparison history starts when scoring is first enabled. Restarting preserves comparisons. Changing assignments, maximum charge or panel capacity resets them.
+- In Automatic mode, Home Assistant is used until five qualifying days have been scored. Adaptive takes over only when its error is lower. Ties, insufficient data and zero total production favour Home Assistant. Comparison history starts when scoring is first enabled. Restarting preserves comparisons. Changing assignments, maximum charge or panel capacity resets them.
 - Expected solar output is applied after selection. Leave it at 100% for the unmodified winner. Battery estimates also account for physical limits and short-term measured power. Safety margins and personal settings are excluded from the accuracy comparison.
 
 ## Changes from 3.7
@@ -51,13 +53,21 @@ Solar Sentinel compares the Home Assistant forecast with an adaptive version. Th
 - The next-hour sensor reports zero if less than an hour remains before sunset. The overview shows a separate until-sunset value for the actual duration. Any extra watts offered must fit the total inverter power, battery top-up and overnight reserve. Set maximum charging power in watts if known. Zero leaves that separate cap disabled.
 - The graph shows the current load and a reduction plan when needed and feasible. Threshold crossing is a prediction. Measured grid imports are shown separately. The curves simulate battery demand without grid support, so the inverter can hold a higher charge after switching to grid.
 
+## Live power and status
+
+The **Status** button opens checks for the Haldex Engine, input readings, solar prediction, learning, scheduled load and spare power. Learning can continue while the main forecast runs. Waiting or error states suppress live advice until the forecast recovers.
+
+- **Battery power** defaults to `sensor.home_entrance_home_inverter_battery_power`. Negative means charging and positive means discharging. A missing value shows as unavailable. Solar minus household demand is not a battery measurement.
+- **Grid voltage** defaults to `sensor.home_entrance_home_inverter_grid_voltage`. On this 230 V installation, 100–300 V indicates supply and 0–10 V without import indicates an outage. Import is measured separately. A connected grid can supply 0 W.
+- Both assignments are optional and editable in Settings. The live display uses a two-minute freshness window. The existing forecast still accepts grid readings up to ten minutes old.
+
 ## Inputs and learning
 
 Battery percentage and total household demand including heating are essential. Power sensors accept W or kW. Forecast and cumulative energy sensors accept Wh or kWh. Solar production can come from a total or a pair of string sensors. Grid import uses a positive import reading or a signed fallback with negative imports. The Sun integration supplies event times. All times use SAST.
 
 The learned base is a floor based on quiet hours over 14 completed nights. The forecast smooths brief spikes and uses hourly demand profiles. Daylight shape learning requires coverage across the day with usable battery readings. The system distinguishes throttled measured output from forecast potential. Without remaining energy it can estimate daylight power from forecast power now. Missing forecasts lower confidence.
 
-The Accuracy tab replaces the old fixed example with live scores. At 22:00 the integration saves forecasts for 04:00, sunrise and the low through noon. It checks results at noon and retains up to 30 completed nights. Gaps, unknown grid status, grid help and uncertain heating limit the usable sample. A detected reduction excludes subsequent held-load observations from charge scoring. After seven usable nights, adaptive mode can adjust typical overnight demand between 22:00 and 04:00 by up to 150 W. This never discounts the measured continuous-load scenario. Changing assignments or prediction settings starts a new scoring period. A good data quality rating does not guarantee the forecast.
+The Accuracy tab replaces the old fixed example with live scores. At 22:00 the integration saves forecasts for 04:00, sunrise and the low through noon. It checks results at noon and retains up to 30 completed nights. Gaps, unknown grid status, grid help and uncertain heating limit the usable sample. A detected reduction excludes subsequent held-load observations from charge scoring. After seven usable nights, adaptive mode can adjust typical overnight demand between 22:00 and 04:00 by up to 150 W. This never discounts the measured continuous-load scenario. Changing forecast inputs or prediction parameters starts a new scoring period. Display meter changes and source selection preserve completed scores. A good data quality rating does not guarantee the forecast.
 
 ## Dashboard and services
 

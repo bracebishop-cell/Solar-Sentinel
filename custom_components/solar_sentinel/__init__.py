@@ -48,7 +48,7 @@ async def _ws_preview(hass, connection, msg):
     """Evaluate a settings draft against the last accepted minute without saving."""
     from datetime import datetime
 
-    from .model import ZONE, calculate, validate
+    from .model import ZONE, calculate, validate, with_solar_mode
     from .visuals import build_series
 
     engine = hass.data.get(DOMAIN, {}).get("forecast")
@@ -70,12 +70,14 @@ async def _ws_preview(hass, connection, msg):
 
     def preview():
         tr = {}
-        profile = p if draft["adaptive"] else dict(p, nightAdjustment=0)
+        profile = with_solar_mode(p, draft)
+        if not draft["adaptive"]:
+            profile["nightAdjustment"] = 0
         result = calculate(x, draft, profile, trace=tr)
         return dict(
             result=result,
             series=build_series(
-                x, draft, p, datetime.fromtimestamp(ts, ZONE), result, tr
+                x, draft, profile, datetime.fromtimestamp(ts, ZONE), result, tr
             ),
         )
 

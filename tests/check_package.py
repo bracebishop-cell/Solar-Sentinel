@@ -57,6 +57,7 @@ with sync_playwright() as pw:
         "els=>Object.fromEntries(els.map(el=>[el.id.slice(4),el.valueAsNumber]))"
     )
     inputs["adaptive"] = frame.locator("#adaptive").is_checked()
+    inputs["solarMode"] = frame.locator("#solarMode").input_value()
     assert inputs == M.DEFAULTS, (inputs, M.DEFAULTS)
     page.evaluate("card.edit()")
     picker = page.evaluate(

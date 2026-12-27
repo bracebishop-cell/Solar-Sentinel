@@ -9,6 +9,8 @@ ZONE = timezone(timedelta(hours=2))
 INV = "sensor.home_entrance_home_inverter_"
 DEFAULT_IDS = {
     "soc": INV + "battery_state_of_charge",
+    "batteryPower": INV + "battery_power",
+    "gridVoltage": INV + "grid_voltage",
     "load": INV + "p_load",
     "pv": "sensor.total_solar_panel_power",
     "pv1": INV + "pv1_charger_power",
@@ -38,12 +40,19 @@ DEFAULTS = {
     "chargePct": 95,
     "dischargePct": 97.83,
     "adaptive": True,
+    "solarMode": "auto",
     "chargeLimit": 0,
     "pvPeak": 12000,
     "inverterLimit": 12000,
     "geyserWatts": 3000,
 }
-OPTIONAL_SETTINGS = {"geyserWatts", "pvPeak", "inverterLimit", "chargeLimit"}
+OPTIONAL_SETTINGS = {
+    "solarMode",
+    "geyserWatts",
+    "pvPeak",
+    "inverterLimit",
+    "chargeLimit",
+}
 HOME = [
     918,
     834,
@@ -144,6 +153,8 @@ def validate(ids, c):
             continue
         if not valid(c[k]) or not lo <= c[k] <= hi:
             raise ValueError("Invalid " + k)
+    if c.get("solarMode", "auto") not in ("auto", "original", "adaptive"):
+        raise ValueError("Invalid solarMode")
     if not c["gridLevel"] < c["goal"] < c["ceiling"] or type(c["adaptive"]) != bool:
         raise ValueError("Check charge thresholds")
 
@@ -202,8 +213,30 @@ def solar_selection(history, tables, day, c, learned, trained):
         hours=hours,
         original=error(original),
         adaptive=error(adaptive),
-        selected="adaptive" if use else "original",
+        automatic="adaptive" if use else "original",
         learned=learned if trained else None,
+    )
+
+
+def with_solar_mode(profile, settings):
+    """Choose a source independently of scoring, also for cached profiles and drafts."""
+    score = profile.get("solarAccuracy")
+    if not score:
+        return dict(profile, factor=1)
+    mode = settings.get("solarMode", "auto")
+    # In profiles saved before manual selection, selected was always the winner.
+    automatic = score.get("automatic", score.get("selected", "original"))
+    selected = automatic if mode == "auto" else mode
+    learned = score.get("learned")
+    if not valid(learned) or learned <= 0:
+        selected = "original"
+    return dict(
+        profile,
+        factor=learned if selected == "adaptive" else 1,
+        solarAccuracy=dict(score, automatic=automatic, selected=selected, mode=mode),
+        solarSpread=profile.get("solarSpreads", {}).get(
+            selected, profile.get("solarSpread", 0.25)
+        ),
     )
 
 
@@ -387,13 +420,13 @@ def train(rows, ids, c, now, solar_history=None):
     comparison = solar_selection(
         solar_history or {}, tables, day, c, factor, len(ratios) >= 3
     )
-    if comparison["selected"] != "adaptive":
-        factor = 1
-    width = (
-        clamp(1.5 * median(abs(x - factor) for x in ratios), 0.12, 0.45)
-        if len(ratios) >= 5
-        else 0.25
-    )
+
+    def spread_for(correction):
+        if len(ratios) < 5:
+            return 0.25
+        deviation = median(abs(x - correction) for x in ratios)
+        return round(clamp(1.5 * deviation, 0.12, 0.45), 3)
+
     raw_shape = [round(median(v)) if len(v) >= 3 else None for v in pv_hours]
     shape_counts = [len(v) for v in pv_hours]
     learned_peak = max([v for v in raw_shape if v] or [0])
@@ -415,19 +448,18 @@ def train(rows, ids, c, now, solar_history=None):
         learned_shape = None
         shape_source = "default"
     default_cycle = 4500 if has_heater_stats else 0
-    return {
+    profile = {
         "home": home,
         "counts": [len(v) for v in hours],
         "cycle": round(median(cycles)) if len(cycles) >= 3 else default_cycle,
         "heatAt": round(median(starts)) if len(starts) >= 3 else 780,
         "heaterW": round(median(powers)) if len(powers) >= 3 else 3000,
         "heatDays": len(cycles),
-        "factor": factor,
         "solarAccuracy": comparison,
         "solarDays": len(ratios),
         "solarHours": solar_hours,
         "spread": spread,
-        "solarSpread": round(width, 3),
+        "solarSpreads": {"original": spread_for(1), "adaptive": spread_for(factor)},
         "base": base,
         "nights": len(vals),
         "nightEnd": end * 1000,
@@ -437,6 +469,7 @@ def train(rows, ids, c, now, solar_history=None):
         "shapeSource": shape_source,
         "trained": int(now.timestamp()),
     }
+    return with_solar_mode(profile, c)
 
 
 def filtered(samples, minute, raw):
@@ -1109,11 +1142,23 @@ def tomorrow_outlook(x, p, c, result):
     else:
         curve, source, _ = forecast_daylight_curve(x, c, p)
         remaining = sum(curve) / 60 if source != "unavailable" else None
+    # The battery trajectory stops at noon. Estimate peak power over the
+    # entire next calendar day using the same hourly shape and panel limit.
+    tomorrow = x.get("tom")
+    known = x.get("tom_known", True) and valid(tomorrow) and tomorrow >= 0
+    wh = tomorrow * scale if known else None
+    peak = None
+    if wh is not None and not x.get("sun_missing"):
+        shape = active_shape(p)
+        weights, total = solar_weights(shape, x["sunrise"], x["sunset"])
+        daylight = [v for v, weight in zip(shape, weights, strict=True) if weight > 0]
+        if daylight or wh == 0:
+            power = max(daylight, default=0) * wh / total
+            peak = round(min(c.get("pvPeak", 12000), power) / 1000, 2)
     return dict(
         remaining_kwh=round(remaining / 1000, 2) if remaining is not None else None,
-        solar_kwh=round(x["tom"] * scale / 1000, 2)
-        if x.get("tom_known", True)
-        else None,
+        solar_kwh=round(wh / 1000, 2) if wh is not None else None,
+        peak_kw=peak,
         full_minute=full,
         covered=not x["predawn"],
     )
