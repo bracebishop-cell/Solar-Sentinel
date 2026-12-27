@@ -284,8 +284,82 @@ with sync_playwright() as pw:
             if width == 390:
                 pg.set_viewport_size({"width": 390, "height": 1350})
                 pg.wait_for_timeout(500)
-                pg.screenshot(path="/tmp/Solar-Sentinel-4.3.2-Morning.png")
+                pg.screenshot(path="/tmp/Solar-Sentinel-5.0.0-Morning.png")
                 pg.set_viewport_size({"width": 390, "height": 900})
+        # Delayed, valid simulations may start up to four minutes before this
+        # forecast. The graph should resample them without moving the deadline.
+        run("""e=>{
+          const t=e.series.t.map(s=>540+(s-e.series.t[0])/60-3);
+          const median=e.series.soc.expected.slice();
+          t.push(2160);median.push(median.at(-1));
+          e.mc={
+            status:'Ready',n:1000,t,median,age:3,start:537,
+            low:median.map((v,i)=>Math.max(0,v-Math.min(12,i))),
+            high:median.map((v,i)=>Math.min(100,v+Math.min(14,i))),
+            options:[[0,99],[3,98.5],[13,97.2],[18,96],[23,94],[26,89.3],[1623,0]],
+            cut:18,feasible:true,planSuccess:96,applied:false,gridFree:23.5,
+            success:0,reserve:18,heating:26.5,full:22,
+            learning:{samples:32,days:3,mae:3.2,baselineMae:3.9,coverage:87.5,scale:1.08}
+          };
+          e.settings.mcMode='compare';e.settings.mcTarget=95;
+          e.revision+=2;
+          h.user.is_admin=true;frameUpdate(e);
+        }""", morning)
+        assert run("!el('mcCard').hidden && el('mcRate').textContent==='23.5%' && el('deadline').textContent==='09:23'")
+        assert run("el('mcFan').points.length===engine.series.t.length*2 && !el('mcBandKey').hidden")
+        run("""()=>{
+          el('future').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
+        }""")
+        assert run("el('future').innerText.includes('Median')")
+        run("""()=>{
+          el('future').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+          el('mcCard').open=true;
+        }""")
+        assert run("el('mcCutoff').textContent.includes('09:15') && el('mcTimeline').innerText.includes('09:15') && el('mcRows').children.length===4")
+        assert run("d.documentElement.scrollWidth<=card.frame.contentWindow.innerWidth")
+        if os.getenv("SS_CAPTURE"):
+            pg.wait_for_timeout(400)
+            pg.frame_locator("iframe").locator("#mcCard").screenshot(path=f"/tmp/mccard-{width}.png")
+        run("nav('accuracy')")
+        assert run("el('mcScores').innerText.includes('87.5%') && el('mcProgress').textContent==='Learning'")
+        if os.getenv("SS_CAPTURE"):
+            pg.frame_locator("iframe").locator("#mcAccuracy").screenshot(path=f"/tmp/mcaccuracy-{width}.png")
+        run("nav('settings')")
+        if os.getenv("SS_CAPTURE"):
+            pg.frame_locator("iframe").locator("#mcSettings").screenshot(path=f"/tmp/mcsettings-{width}.png")
+        assert run("el('mcMode').value==='compare' && el('mcTarget').value==='95'")
+        run("""()=>{
+          el('mcMode').value='active';el('mcTarget').value='90';
+          el('mcMode').dispatchEvent(new Event('change'));
+          el('commit').click();
+        }""")
+        assert run("calls.at(-1).service_data.settings.mcTarget===90 && calls.at(-1).service_data.settings.mcMode==='active'")
+        run("""()=>{
+          el('revert').click();nav('overview');
+          const e=structuredClone(engine);
+          e.settings.mcMode='active';e.settings.mcTarget=90;e.revision++;
+          e.mc.applied=true;e.mc.originalCut=23;e.result.reduce_in=15;
+          frameUpdate(e);
+        }""")
+        assert run("el('mcTag').textContent.includes('Guidance') && el('deadline').textContent==='09:15'")
+        run("()=>frameUpdate({...engine,mc:{...engine.mc,feasible:false,cut:0}})")
+        assert run("el('mcCutoff').textContent.includes('No eligible plan')")
+        run("e=>frameUpdate(e)", morning)
+        run("""()=>{
+          frameUpdate({...engine,mc:{...engine.mc,age:6}});
+        }""")
+        assert run("el('mcCard').hidden && !el('mcFan') && el('deadline').textContent==='09:23'")
+        run("""()=>{
+          frameUpdate({...engine,mc:{status:'Error',reason:'Using standard forecast.'}});
+          el('healthButton').click();
+        }""")
+        assert run("el('checks').innerText.includes('Monte Carlo') && el('checks').innerText.includes('Error')")
+        run("()=>{el('closeHealth').click();h.user.is_admin=false;el('mcCard').open=false}")
+        run("""e=>{
+          e.revision+=4;e.settings.mcMode='off';e.mc={status:'Off'};frameUpdate(e);
+        }""", morning)
+        assert run("el('mcCard').hidden && !el('mcFan')")
+        run("e=>frameUpdate(e)", morning)
         run("nav('solar')")
         assert run(
             "el('ssWindows').hidden && el('heatTitle').textContent.includes('13:15–14:45')"

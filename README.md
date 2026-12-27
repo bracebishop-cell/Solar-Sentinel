@@ -1,4 +1,4 @@
-# Solar Sentinel 4.3
+# Solar Sentinel 5.0
 
 A local Home Assistant battery forecast for South Africa. See when to reduce the current load, how much more solar power you can use and how much charge to expect the next morning. Solar Sentinel never operates your geyser, battery or inverter.
 
@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.3.2** at the bottom of Settings. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v5.0.0** at the bottom of Settings. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -16,6 +16,36 @@ type: custom:solar-sentinel
 ```
 
 The manual installation alternative is to copy the entire `custom_components/solar_sentinel` directory into the Home Assistant config directory under `custom_components`, then restart. Use one installation method.
+
+## Monte Carlo in Haldex Engine 2.0
+
+An administrator can open **Settings → Monte Carlo**, choose a mode and target, then save to Home Assistant. All dashboards share the choice. No appliance controls are changed.
+
+| Mode | Effect |
+| --- | --- |
+| Off | Stops simulations and hides their chart and probabilities. Standard load advice continues. |
+| Compare only (default) | Runs simulations alongside the standard prediction. The existing cutoff and plan stay unchanged. |
+| Use for guidance | Can move the deadline earlier. The minute model verifies the revised plan before displaying it. The standard cutoff remains the upper limit. |
+
+The target defaults to 95%. You can select 70, 80, 90, 95 or 99%. A higher value asks more simulated paths to meet the constraints together. If no tested duration qualifies, the card says so. An immediate reduction may still help. No probability guarantees a particular outcome.
+
+### Reading the chart
+
+The blue band spans the 5th to 95th percentiles at each point for continued demand. Tap or move along the graph for the median. The band is pointwise, so a single path may leave it during the day. The green line shows the separate reduction plan when one is available.
+
+Expand the probability dial to compare continued use with different reduction times. The grid measure estimates staying above the battery switchover threshold through the end of the forecast. Actual grid imports can happen earlier for other reasons. A successful plan stays above that threshold, protects the overnight battery target, respects the inverter limit and allows any pending daily heating to start in time. Reaching maximum charge is a separate statistic. Before sunrise the horizon ends at today's noon. Recheck after sunrise for the afternoon schedule.
+
+### How it runs
+
+Home Assistant runs 1,000 local simulations on a background worker. It refreshes on five-minute boundaries and after significant changes in power, charge or schedule. The standard forecast and the countdown update every minute. Missing key readings or a simulation error keep the standard model in charge. The settings draft, spare-power sensors and can_run service retain their standard calculations.
+
+Paths share the same starting measurements and use the historical solar and household variability available to the integration. Correlated changes persist across adjacent periods. The model samples battery capacity, conversion efficiency and charge-reading uncertainty using bounded assumptions. It estimates equivalent heating time when suitable history exists. These are estimates, not measurements of battery health or thermostat state. The standard plan still allows the full scheduled duration.
+
+### Checking accuracy
+
+Accuracy compares recorded predictions with later readings. The integration issues checks in the first 15 minutes of 09:00, 15:00 and 22:00 SAST. It scores one-hour and sunrise charge, band coverage and overnight threshold outcomes on eligible observations. Interruptions, missing readings, changed demand and grid support can disqualify a comparison. The rolling history covers 60 days and stores summaries in Home Assistant, without retaining individual simulations.
+
+After seven usable days, the model can widen uncertainty up to 1.75 times its initial spread. Readiness requires at least 14 usable days and 14 eligible nights, adequate band coverage, one-hour error no worse than the baseline and a small overnight probability bias. This comparison does not validate every runtime probability. Early estimates are provisional. You can switch modes without losing completed comparisons.
 
 ## Morning load planning
 
@@ -100,7 +130,7 @@ data:
 Run from the repository root with Python 3.12+, Node.js, pytest and Playwright with Chromium installed.
 
 ```sh
-python -m pytest tests/test_model.py
+python -m pytest tests
 python tests/adapter_checks.py
 node --check custom_components/solar_sentinel/www/solar-sentinel.js
 python tests/browser_checks.py

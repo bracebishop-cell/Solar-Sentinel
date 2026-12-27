@@ -58,6 +58,8 @@ with sync_playwright() as pw:
     )
     inputs["adaptive"] = frame.locator("#adaptive").is_checked()
     inputs["solarMode"] = frame.locator("#solarMode").input_value()
+    inputs["mcMode"] = frame.locator("#mcMode").input_value()
+    inputs["mcTarget"] = int(frame.locator("#mcTarget").input_value())
     assert inputs == M.DEFAULTS, (inputs, M.DEFAULTS)
     page.evaluate("card.edit()")
     picker = page.evaluate(

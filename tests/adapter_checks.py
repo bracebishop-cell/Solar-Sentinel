@@ -545,7 +545,58 @@ async def active_cycle(stop=False):
     return saved
 
 
+async def simulation_modes():
+    """Use real shared saves, the full ensemble and a restored HA store."""
+    Clock.clock = datetime(2026, 12, 27, 9, 0, tzinfo=m.ZONE)
+    h = HA()
+    h.data = {}
+    h.sample()
+    for k, state in dict(
+        soc=48,
+        load=3.561,
+        pv=2803,
+        remaining=20.884,
+        tomorrow=24.693,
+        rise="2026-12-28T02:53:00Z",
+        set="2026-12-27T16:53:00Z",
+    ).items():
+        h.states[m.DEFAULT_IDS[k]].state = str(state)
+    for k in ("breaker", "autoRun", "ranToday"):
+        h.states[m.DEFAULT_IDS[k]] = NS(
+            state="off", attributes={}, last_changed=Clock.clock
+        )
+    initial = m.train({}, m.DEFAULT_IDS, m.DEFAULTS, Clock.clock)
+    store = Store()
+    s = m.Forecast(store, dict(profile=initial, revision=4), {})
+    s.hass = h
+    s.next_train = Clock.clock.timestamp() + 3600
+    await s.tick()
+    assert s.last["settings"]["mcMode"] == "compare"
+    mc = s.last["mc"]
+    assert mc["status"] == "Ready" and mc["n"] == 1000 and not mc["applied"]
+    assert mc["originalCut"] == s.last["result"]["reduce_in"] == 23
+    assert len(mc["t"]) == len(s.last["series"]["t"])
+    assert store.value["mc_history"]["pending"] and "mc" not in store.value
+    Clock.clock += timedelta(minutes=1)
+    await s.tick()
+    assert s.last["mc"]["age"] == 1
+    await s.apply_settings({}, dict(mcMode="active", mcTarget=99), 4)
+    mc = s.last["mc"]
+    assert mc["status"] == "Ready" and mc["applied"] and mc["age"] == 0
+    assert s.last["result"]["reduce_in"] < mc["originalCut"]
+    assert s.last["result"]["planned"]["ok"]
+    assert s.last["series"]["soc"]["expected"] != s.last["series"]["soc"]["planned"]
+    copy = m.Forecast(store, store.value, {})
+    assert copy.settings["mcTarget"] == 99 and copy.settings["mcMode"] == "active"
+    await s.apply_settings({}, dict(mcMode="off"), 5)
+    assert s.last["mc"] == dict(status="Off", applied=False)
+    assert s.last["result"]["reduce_in"] == mc["originalCut"]
+    assert s.mc_cache is None and not store.value["mc_history"].get("pending")
+    assert m.Forecast(store, store.value, {}).settings["mcMode"] == "off"
+
+
 if __name__ == "__main__":
+    asyncio.run(simulation_modes())
     asyncio.run(active_cycle())
     asyncio.run(active_cycle(stop=True))
     asyncio.run(regressions())

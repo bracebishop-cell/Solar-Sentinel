@@ -41,6 +41,8 @@ DEFAULTS = {
     "dischargePct": 97.83,
     "adaptive": True,
     "solarMode": "auto",
+    "mcMode": "compare",
+    "mcTarget": 95,
     "chargeLimit": 0,
     "pvPeak": 12000,
     "inverterLimit": 12000,
@@ -48,6 +50,8 @@ DEFAULTS = {
 }
 OPTIONAL_SETTINGS = {
     "solarMode",
+    "mcMode",
+    "mcTarget",
     "geyserWatts",
     "pvPeak",
     "inverterLimit",
@@ -153,6 +157,11 @@ def validate(ids, c):
             continue
         if not valid(c[k]) or not lo <= c[k] <= hi:
             raise ValueError("Invalid " + k)
+    if c.get("mcMode", "compare") not in ("off", "compare", "active"):
+        raise ValueError("Invalid simulation mode")
+    risk = c.get("mcTarget", 95)
+    if type(risk) is not int or risk not in (70, 80, 90, 95, 99):
+        raise ValueError("Invalid simulation target")
     if c.get("solarMode", "auto") not in ("auto", "original", "adaptive"):
         raise ValueError("Invalid solarMode")
     if not c["gridLevel"] < c["goal"] < c["ceiling"] or type(c["adaptive"]) != bool:
@@ -285,7 +294,9 @@ def record_solar(history, now, x, p, c):
         def estimate(factor):
             if x["predawn"]:
                 # Match the overnight forecast's allocation over the full day.
-                weights, total = solar_weights(active_shape(p), x["sunrise"], x["sunset"])
+                weights, total = solar_weights(
+                    active_shape(p), x["sunrise"], x["sunset"]
+                )
                 hour = target // 60
                 daylight = min(60, target + 60 - x["sunrise"], x["sunset"] - target)
                 return min(
@@ -545,7 +556,9 @@ def schedule(x, c, p):
     active = on and not manual
     # A daily meter includes manual runs. Only legacy payloads without a
     # helper field rely on it. An unavailable HA helper is explicitly None.
-    assumed = "ranToday" not in x and not manual and heating(x, p)["state"] == "Complete"
+    assumed = (
+        "ranToday" not in x and not manual and heating(x, p)["state"] == "Complete"
+    )
     done = (
         ran is True or (active and auto is True) or assumed or x.get("autoSeen", False)
     )
@@ -612,7 +625,18 @@ def schedule(x, c, p):
     return info
 
 
-def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=None):
+def calculate(
+    x,
+    c,
+    p,
+    extra=0,
+    extra_min=0,
+    trace=None,
+    shape=None,
+    *,
+    budget=None,
+    earlier_cut=None,
+):
     """One minute timeline shared by the display, service and sustained-load search."""
     start = x["minute"] + 1440 * int(x["predawn"])
     sunset, rise = x["sunset"], x["sunrise"]
@@ -852,6 +876,12 @@ def calculate(x, c, p, extra=0, extra_min=0, trace=None, shape=None, *, budget=N
                     else:
                         hi = mid
                 cap = max(base, int(lo // 10) * 10)
+    # A risk-based plan can only shorten the existing deadline. Re-run the
+    # minute model so all chart points and schedule estimates use the same plan.
+    if earlier_cut is not None and 0 <= earlier_cut < (
+        length if when is None else when
+    ):
+        when = earlier_cut
     planned = (
         keep
         if when is None
@@ -1226,7 +1256,9 @@ def can_run(x, c, p, watts, minutes):
     # Overnight projections end at noon and cannot verify the following
     # afternoon's cycle. Apply the same restriction on both sides of midnight.
     next_rise = x["sunrise"] + (0 if x["predawn"] else 1440)
-    if (x["predawn"] or x["minute"] >= x["sunset"]) and x["minute"] + minutes > next_rise:
+    if (x["predawn"] or x["minute"] >= x["sunset"]) and x[
+        "minute"
+    ] + minutes > next_rise:
         return {
             **result,
             "message": "Recheck after sunrise for the daily geyser window",

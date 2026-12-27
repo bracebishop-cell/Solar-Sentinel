@@ -357,6 +357,70 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
  @media(prefers-reduced-motion:reduce){#flux .trail{animation:none}}
  @media(max-width:540px){#ssTomFacts{grid-template-columns:1fr}#solarDetails{padding:13px}#solarDetails .powercard{margin:12px auto}#feedStatus{font-size:11px}}
  @media(max-width:410px){#healthButton{padding:6px}#healthButton .icon{display:none}header .pair{gap:5px}header .logo{font-size:16px;gap:5px}}
+ /* The blue fan and its summary refer to the same current-load simulations. */
+ .mcKey{display:flex;gap:6px;align-items:center;justify-content:center;color:#bad8ff;font-size:11px;margin:9px 0 7px}
+ .mcKey:before{content:'';width:22px;height:9px;background:linear-gradient(100deg,#479cff33,#87caff99);border:1px solid #82bbf688;clip-path:polygon(0 42%,100% 0,100% 100%,0 58%)}
+ #mcCard,.mcPanel{--ice:#a0cdff;--blue:#60aaff;--dim:#afbecf;--border:#86bfff29}
+ #mcCard{margin:16px 0 0;background:radial-gradient(ellipse at 0 0,#287ed226,transparent 78%),linear-gradient(112deg,#131e2b,#151a24);border:1px solid #354962;border-radius:15px}
+ #mcCard summary{display:flex;align-items:center;gap:13px;padding:14px 15px;list-style:none;cursor:pointer}
+ #mcCard summary::-webkit-details-marker{display:none}
+ #mcCard summary:after{content:'';flex:none;width:7px;height:7px;border-right:1.7px solid var(--ice);border-bottom:1.7px solid var(--ice);transform:rotate(45deg);margin:0 2px 4px auto;transition:transform .23s}
+ #mcCard[open] summary:after{transform:rotate(225deg);margin-bottom:-4px}
+ .mcDial{flex:none;position:relative;display:grid;place-items:center;width:61px;aspect-ratio:1}
+ .mcDial svg{position:absolute;inset:0;width:100%;overflow:visible;transform:rotate(-90deg)}
+ .mcDial b{font-size:17px;color:#f4faff;letter-spacing:-.6px}
+ #mcArc{stroke:var(--arc);filter:drop-shadow(0 0 3px var(--arc))}
+ .mcLead{display:flex;flex-direction:column;gap:2px;line-height:1.4}
+ .mcTag{font-size:10px;letter-spacing:1.1px;font-weight:700;text-transform:uppercase;color:var(--ice)}
+ .mcLead strong{font-size:16px;letter-spacing:-.4px}
+ .mcLead small,#mcCard p,.mcPanel p{font-size:12px;font-weight:400;line-height:1.5;color:var(--dim);margin:0}
+ .mcBody{border-top:1px solid var(--border);margin:0 15px;padding:15px 0}
+ .mcBody h3{font-size:14px;color:#edf5ff;font-weight:600;margin-bottom:4px}
+ .mcBody h3:not(:first-child){margin-top:18px}
+ #mcRows{margin:13px 0}
+ .mcRow{display:grid;grid-template-columns:1fr minmax(42px,.7fr) 48px;align-items:center;gap:12px;margin:8px 0;font-size:13px;color:#dce9fc}
+ .mcRow b{text-align:right;color:#eff7ff}
+ .mcRail{height:6px;border-radius:8px;background:#303e53;overflow:hidden}
+ .mcRail i{display:block;height:100%;background:linear-gradient(90deg,#479cf2,#a1dffa);border-radius:8px}
+ @media(min-width:780px){
+   .mcBody{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:34px}
+   #mcRuntime{grid-column:2;grid-row:1/4}
+   .mcBody .mcFine{grid-column:1/-1}
+   .mcRow{margin:13px 0}
+ }
+ #mcTimeline[hidden],.mcKey[hidden]{display:none}
+ #mcTimeline{display:grid;gap:6px;margin:12px 0}
+ .mcSlot{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;color:#deedff;font-size:12px}
+ .mcSlot small{font-size:11px;color:var(--dim)}
+ .mcBar{width:100%;height:64px;position:relative;background:#7199bf14;border-radius:6px 6px 2px 2px}
+ .mcBar i{position:absolute;inset:auto 0 0;max-height:100%;background:linear-gradient(#73bcfc,#2862b555);border-radius:inherit}
+ .mcSlot.pass .mcBar i{background:linear-gradient(#67e5c2,#1f846e55)}
+ .mcBar:after{content:'';position:absolute;left:0;right:0;bottom:var(--target);border-top:1px dashed #f7d195}
+ .mcSlot.pass b{color:#83e9cb}
+ #mcCutoff{display:block;padding:10px 12px;margin-top:12px;background:#0e1622b0;border:1px solid var(--border);border-radius:9px;font-size:13px;color:var(--ice)}
+ #mcCard .mcFine{font-size:11px;margin-top:10px}
+ .mcPanel{background:radial-gradient(ellipse at top right,#2967aa22,transparent 70%),var(--panel)}
+ .mcPanel label{display:block;font-size:13px;font-weight:600;margin:15px 0 6px}
+ .mcPanel select{padding:11px 12px;background:#182332;border:1px solid #405068;color:#eff7ff;border-radius:10px;font:inherit;font-size:16px;width:100%}
+ .mcPanel p{margin:8px 0 0}
+ .mcPanel .mcTag{padding:4px 9px;border-radius:20px;background:#77adff16}
+ .mcPanel .row h2{margin:0}
+ .mcPanel .groupline{font-size:13px}
+ .mcPanel .groupline b{color:#e5f2ff}
+ @media(prefers-reduced-motion:no-preference){
+   #mcArc{transition:stroke-dasharray .7s ease-out,stroke .5s}
+   #mcOrbit{transform-origin:32px 32px;animation:ssRotate 38s linear infinite}
+   #mcCard[open] .mcBody{animation:mcReveal .23s ease-out}
+   @keyframes mcReveal{from{opacity:.3;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+ }
+ @media(max-width:520px){
+   #mcCard summary{padding:11px 10px;gap:9px}
+   .mcDial{width:53px}.mcDial b{font-size:15px}
+   .mcLead strong{font-size:14px}.mcLead small{font-size:11px}.mcTag{font-size:9px;letter-spacing:.7px}
+   .mcBody{margin:0 11px}
+   .mcRow{grid-template-columns:minmax(116px,1fr) 22% 40px;gap:8px;font-size:12px}
+   .mcSlot,.mcSlot small{font-size:10px}
+ }
  </style></head>
 <body>
 <header><div class="wrap row">
@@ -381,11 +445,34 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <div class="plotarea">
 <div class="legend"><span class="key" id="holdKey">Current load</span><span class="key" id="planKey" style="--key:#63dab1">After reduction</span><span class="key dash" style="--key:#e8b273" id="thresholdLabel"></span></div>
 <div class="chart" id="future" tabindex="0" aria-label="Battery forecast without grid power. Use the arrow keys to read each time."></div>
+<div class="mcKey" hidden id="mcBandKey">Current load · 90% range and dotted median</div>
 <div class="skyTimes"><span id="setTime"></span><span id="riseTime"></span></div><div class="figures">
 <div><span>Battery now</span><b id="batteryNow"></b><small id="batteryState"></small></div>
 <div><span id="sunLabel">At sunset</span><b id="evening"></b><small id="eveningNote"></small></div>
 <div><span id="lowLabel">Overnight low</span><b id="nightLow"></b><small id="lowNote"></small></div>
-</div></div></article>
+</div>
+<details id="mcCard" hidden>
+<summary>
+<span class="mcDial"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none">
+<circle id="mcOrbit" cx="32" cy="32" r="31" stroke="#84c6ff" stroke-opacity=".55" pathLength="100" stroke-dasharray=".6 3.4" stroke-width="2"/>
+<circle cx="32" cy="32" r="26" stroke="#34465c" stroke-width="3.5"/>
+<circle id="mcArc" cx="32" cy="32" r="26" stroke-linecap="round" pathLength="100" stroke-width="3.5"/>
+</svg><b id="mcRate"></b></span>
+<span class="mcLead"><span class="mcTag" id="mcTag"></span><strong>Chance of staying off grid</strong><small id="mcSubtitle"></small></span>
+</summary>
+<div class="mcBody">
+<h3>Keeping the current load</h3>
+<p id="mcSample"></p>
+<div id="mcRows"></div>
+<div id="mcRuntime">
+<h3>When to reduce your load</h3>
+<p id="mcRuntimeNote"></p>
+<div id="mcTimeline"></div>
+<span id="mcCutoff"></span>
+</div>
+<p class="mcFine" id="mcFine"></p>
+</div></details>
+</div></article>
 </div>
 <section class="card inset" id="solarDetails"><h2>Power flow and forecast</h2><div id="headroom" class="v4strip" aria-live="polite"></div><article class="card inset powercard">
 <div class="row"><h3>Live readings</h3><span class="sub" id="at"></span></div>
@@ -446,6 +533,15 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <p>Evening and next-hour forecasts are saved in advance. The score adds up absolute errors and divides by measured solar energy. Each hour counts once. Your output setting applies after selection.</p>
 <p id="learnedFactor"></p></details>
 </article>
+<article class="card inset report mcPanel" id="mcAccuracy" hidden>
+<div class="row"><h2>Monte Carlo accuracy</h2><span class="mcTag" id="mcProgress"></span></div>
+<p id="mcFeedback"></p>
+<div id="mcScores"></div>
+<details><summary>Overnight checks</summary>
+<div id="mcOvernight"></div>
+<p>These forecasts start at 22:00 and are checked through noon. The grid score compares predicted chances with actual outcomes. A lower score is better.</p>
+</details>
+</article>
 <article class="card inset report">
 <div class="row"><h2>One-hour battery forecast</h2><span id="reportState" class="badge"></span></div>
 <p id="reportMessage"></p>
@@ -471,6 +567,26 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <p>Shared by all devices. Only an administrator can save changes.</p><p id="syncResult" role="status"></p>
 </article>
 
+<article class="card inset report mcPanel" id="mcSettings">
+<div class="row"><h2>Monte Carlo</h2><span class="mcTag">Haldex 2.0</span></div>
+<p>Simulate changes in solar production and household demand through the next morning.</p>
+<label for="mcMode">How to use simulations</label>
+<select id="mcMode" aria-describedby="mcExplain">
+<option value="compare" selected>Compare only</option>
+<option value="active">Use for guidance</option>
+<option value="off">Off</option>
+</select>
+<p id="mcExplain"></p>
+<label for="mcTarget">Target success rate</label>
+<select id="mcTarget" aria-describedby="mcRisk">
+<option value="99">99% · Maximum protection</option>
+<option value="95" selected>95% · Conservative</option>
+<option value="90">90% · Balanced</option>
+<option value="80">80% · Aggressive</option>
+<option value="70">70% · Maximum solar use</option>
+</select>
+<p id="mcRisk"></p>
+</article>
 <article class="card inset"><h2 class="item"><i data-i="sliders"></i>Assigned entities</h2>
 <p style="margin:8px 0 14px">Choose the Home Assistant sensors used for this forecast. Assignments are shared by all devices.</p>
 <button id="entityButton" type="button" class="action">Change assigned entities <i data-i="arrow"></i></button></article>
@@ -515,7 +631,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v4.3.2</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v5.0.0</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>
@@ -842,11 +958,11 @@ function plot(id,opts){
  for(let n of ticks){let th=n===threshold;str+='<path d="M'+left+' '+Y(n)+'h'+ww+'" stroke="'+(th?'#e5ad72':'#30343b')+'" '+(th?'stroke-dasharray="5 5" opacity=".82"':'')+'/><text x="'+(left-9)+'" y="'+(Y(n)+4)+'" text-anchor="end" fill="'+(th?gold:'#9da5b2')+'">'+n+unit+'</text>'}
  for(let [i,t] of labels){str+='<text x="'+(i===count-1?W-1:X(i))+'" y="'+(H-4)+'" text-anchor="'+(i===count-1?'end':i===0?'start':'middle')+'">'+t+'</text>'}
  if(opts.band){
-  const [lower,upper]=opts.band,idx=[];
-  for(let i=0;i<count-1;i+=5)idx.push(i);
-  idx.push(count-1);
+  const [lower,median,upper]=opts.band,idx=Array.from({length:count},(_,i)=>i);
   const points=(a,ii)=>ii.map(i=>X(i).toFixed(1)+','+Y(a[i]).toFixed(1)).join(' ');
-  str+='<polygon fill="#8cb9fb" opacity=".145" points="'+points(upper,idx)+' '+points(lower,idx.reverse())+'"/>';
+  str+='<defs><linearGradient id="mcFade"><stop stop-color="#68caff" stop-opacity=".16"/><stop offset="1" stop-color="#549bff" stop-opacity=".32"/></linearGradient></defs>';
+  str+='<polygon id="mcFan" stroke="#8cc9ff" stroke-opacity=".42" stroke-width=".8" fill="url(#mcFade)" points="'+points(upper,idx)+' '+points(lower,[...idx].reverse())+'"/>';
+  str+='<polyline points="'+points(median,idx)+'" fill="none" stroke="#99dfff" stroke-width="1.35" stroke-dasharray="2 4" stroke-linecap="round"/>';
  }
  for(let [k,s] of series.entries()){
  let pts=s.data.map((v,i)=>[X(s.x?s.x[i]:i),Y(v)]),path=pts.map(([x,y],i)=>(i?'L':'M')+x.toFixed(2)+' '+y.toFixed(2)).join('');
@@ -902,7 +1018,7 @@ function plot(id,opts){
       }
       const pairs=Array.from({length:len},(_,j)=>[point(from,j),point(to,j)]);
       tween.push(t=>a.setAttribute('d',t===1?value:pairs.map(([[x,y],[u,v]],j)=>(j?'L':'M')+(x+(u-x)*t).toFixed(2)+' '+(y+(v-y)*t).toFixed(2)).join('')+end));
-     }else if(incoming&&!quietSky.matches&&prior&&['x','y','cx','cy','d','transform'].includes(name)&&prior.replace(/-?[0-9.]+/g,'#')===value.replace(/-?[0-9.]+/g,'#')){
+     }else if(incoming&&!quietSky.matches&&prior&&['x','y','cx','cy','d','transform','points'].includes(name)&&prior.replace(/-?[0-9.]+/g,'#')===value.replace(/-?[0-9.]+/g,'#')){
       const start=prior.match(/-?[0-9.]+/g).map(Number);
       tween.push(t=>{let j=0;a.setAttribute(name,t===1?value:value.replace(/-?[0-9.]+/g,v=>{let n=start[j++];return n+(Number(v)-n)*t}))});
      }else a.setAttribute(name,value);
@@ -964,7 +1080,7 @@ const params=[
  ['geyserWatts','Geyser element','Power reserved for the full 90-minute automatic run. This setting only changes the forecast.',3000,500,15000,1,'W','useFields',false],
  ['chargeLimit','Maximum charge power','Set to 0 if no separate charging limit is known.',0,0,30000,1,'W','useFields',false]
 ];
-const defaults=Object.freeze({...Object.fromEntries(params.map(x=>[x[0],x[3]])),adaptive:true});
+const defaults=Object.freeze({...Object.fromEntries(params.map(x=>[x[0],x[3]])),adaptive:true,mcMode:'compare',mcTarget:95});
 function configError(values){
  for(const [key,name,desc,def,min,max,step,unit] of params){
   const n=values[key];
@@ -978,7 +1094,7 @@ function configError(values){
 let applied={...defaults,...live.engine.settings},revision=live.engine.revision;
 let pendingPreview,sequence=0,saving=false,conflict=false;
 
-const equalConfig=(a,b)=>a.adaptive===b.adaptive&&params.every(([k])=>a[k]===b[k]);
+const equalConfig=(a,b)=>a.adaptive===b.adaptive&&(a.mcMode??defaults.mcMode)===(b.mcMode??defaults.mcMode)&&(a.mcTarget??defaults.mcTarget)===(b.mcTarget??defaults.mcTarget)&&params.every(([k])=>a[k]===b[k]);
 function buildSettings(){
  for(const [key,name,desc,def,min,max,step,unit,where,range] of params){
   const field=document.createElement('div');
@@ -995,11 +1111,11 @@ function buildSettings(){
  }
 }
 function fillSettings(values){
- $('adaptive').checked=values.adaptive;
+ fillMonte(values);$('adaptive').checked=values.adaptive;
  for(const [key] of params)$('set-'+key).value=values[key];
  previewChanges();
 }
-function getForm(){return {solarMode:applied.solarMode||'auto',...Object.fromEntries(params.map(([key])=>[key,$('set-'+key).valueAsNumber])),adaptive:$('adaptive').checked}}
+function getForm(){return {mcMode:$('mcMode').value,mcTarget:Number($('mcTarget').value),solarMode:applied.solarMode||'auto',...Object.fromEntries(params.map(([key])=>[key,$('set-'+key).valueAsNumber])),adaptive:$('adaptive').checked}}
 function syncRanges(values){
  for(let key of ['goal','weather']){
   const input=$('slide-'+key);
@@ -1030,7 +1146,7 @@ function showBase(v){
 
 function previewChanges(){
  const v=getForm(),err=configError(v),dirty=!equalConfig(v,applied);
- showBase(v);syncRanges(v);engineStatus();
+ mcControls(v);showBase(v);syncRanges(v);engineStatus();
  for(const [k] of params)$('set-'+k).setAttribute('aria-invalid',String(err?.[0]===k));
  $('cfgError').hidden=!err;$('cfgError').textContent=err?err[1]:'';
  $('cfgState').textContent=conflict?'Changed elsewhere':err?'Check values':dirty?'Draft':'Active';
@@ -1038,7 +1154,7 @@ function previewChanges(){
  $('commit').disabled=!!err||!dirty||!live.canSync||saving||conflict;
  $('revert').disabled=!dirty&&!conflict;
  $('storageNote').textContent=conflict?'Settings changed on another device. Discard to reload current values.':live.canSync?'Saved in Home Assistant for all devices.':'Administrator access is required to save.';
- $('cfgSource').textContent=dateText()+' · '+wfmt(o.watts)+' live';
+ $('cfgSource').textContent=(dirty?'Standard forecast preview · ':'')+dateText()+' · '+wfmt(o.watts)+' live';
  clearTimeout(pendingPreview);
  const id=++sequence;
  const reset=msg=>{
@@ -1083,8 +1199,8 @@ async function saveConfig(e){
 }
 
 buildSettings();
-$('adaptive').checked=applied.adaptive;
-$('adaptive').onchange=previewChanges;
+fillMonte(applied);$('adaptive').checked=applied.adaptive;
+$('mcMode').onchange=$('mcTarget').onchange=$('adaptive').onchange=previewChanges;
 $('config').onsubmit=saveConfig;
 $('defaults').onclick=()=>fillSettings(defaults);
 $('revert').onclick=()=>{conflict=false;fillSettings(applied)};
@@ -1174,6 +1290,7 @@ function renderMode(){
  return mode;
 }
 function renderTest(){
+ renderMonteAccuracy();
  const mode=renderMode();
  const score=live.model.solarAccuracy,days=score?.days||0,isAdaptive=score?.selected==='adaptive';
  const source=isAdaptive?'Adaptive':'Home Assistant';
@@ -1246,12 +1363,129 @@ function forecastWords(r,c=o){
  return {label:'Reduce load by',title:stamp(r.start+at),note:(at<60?at+' min':duration(at))+' left · then aim for '+next};
 }
 
+function mcControls(values){
+ const active=values.mcMode==='active',off=values.mcMode==='off';
+ $('mcTarget').disabled=off;
+ $('mcExplain').textContent=off?'The standard forecast runs on its own.':active?
+   'Simulations can bring the deadline forward. The standard forecast sets the latest possible deadline. Early estimates are provisional.':
+   'Show probabilities alongside the standard forecast. Your load guidance stays unchanged.';
+ $('mcRisk').textContent=off?'Choose a simulation mode to adjust risk.':
+   'Aim to meet all targets in at least '+values.mcTarget+' of 100 simulations. A higher target may shorten the suggested runtime.';
+}
+function fillMonte(values){
+ $('mcMode').value=values.mcMode??defaults.mcMode;
+ $('mcTarget').value=String(values.mcTarget??defaults.mcTarget);
+ mcControls(values);
+}
+function mcReady(mc){
+ return !live.waiting&&applied.mcMode!=='off'&&mc?.status==='Ready'&&Number.isFinite(mc.start)&&
+   Number.isInteger(mc.n)&&mc.n>0&&Number.isFinite(mc.gridFree)&&mc.gridFree>=0&&mc.gridFree<=100&&
+   mc.age>=0&&mc.age<5&&mc.start<=o.start&&o.start-mc.start<5;
+}
+// Engine samples can start a few minutes before the current graph. Align
+// timestamps before rendering the band, including the last partial interval.
+function mcBand(times){
+ const mc=live.engine.mc;
+ if(!mcReady(mc))return null;
+ const t=mc.t,cols=[mc.low,mc.median,mc.high];
+ if(!Array.isArray(t)||t.length<2||t.some((v,i)=>!Number.isFinite(v)||(i&&v<=t[i-1]))||
+   cols.some(a=>!Array.isArray(a)||a.length!==t.length||!a.every(Number.isFinite)))return null;
+ if(t.some((_,i)=>cols[0][i]>cols[1][i]||cols[1][i]>cols[2][i]))return null;
+ const minutes=times.map(s=>o.start+(s-times[0])/60);
+ if(minutes[0]<t[0]||minutes.at(-1)>t.at(-1))return null;
+ return cols.map(a=>{
+   let j=1;
+   return minutes.map(m=>{
+     while(j<t.length-1&&t[j]<m)j++;
+     const f=(m-t[j-1])/(t[j]-t[j-1]);
+     return Math.max(0,Math.min(100,a[j-1]+f*(a[j]-a[j-1])));
+   });
+ });
+}
+const mcPercent=n=>Number.isFinite(n)?Number(n.toFixed(1))+'%':'—';
+function renderMonte(){
+ const mc=live.engine.mc,box=$('mcCard');
+ box.hidden=!mcReady(mc);
+ if(box.hidden)return;
+ const target=applied.mcTarget,p=mc.gridFree;
+ $('mcRate').textContent=mcPercent(p);$('mcRate').style.fontSize=mcPercent(p).length>4?'13px':'';
+ $('mcArc').setAttribute('stroke-dasharray',p+' 100');
+ $('mcArc').style.setProperty('--arc',p>=target?mint:p>=70?'#76c4ff':gold);
+ $('mcArc').style.opacity=p===0?0:1;
+ $('mcTag').textContent='Monte Carlo · '+(mc.applied?'Guidance':applied.mcMode==='compare'?'Compare only':'Standard plan');
+ $('mcSubtitle').textContent='Current load through noon · '+(mc.learning?.ready?'Checked':'Learning');
+ $('mcSample').textContent=mc.n.toLocaleString('en-US')+' simulations at '+stamp(mc.start)+' · '+(mc.age?mc.age+' min ago':'Just updated');
+ const results=[['Reach '+o.ceiling+'% charge',mc.full],['Scheduled start by 15:30',mc.heating],['Keep '+o.goal+'% reserve',mc.reserve],['Meet all targets',mc.success]];
+ $('mcRows').replaceChildren(...results.filter(([,n])=>Number.isFinite(n)).map(([label,n])=>{
+    const row=document.createElement('div');
+    row.className='mcRow';
+    row.innerHTML='<span>'+label+'</span><span class="mcRail"><i style="width:'+n+'%"></i></span><b>'+mcPercent(n)+'</b>';
+    return row;
+ }));
+ const options=Array.isArray(mc.options)?mc.options.filter(v=>Array.isArray(v)&&Number.isFinite(v[0])&&Number.isFinite(v[1])&&v[0]>=o.start-mc.start):[];
+ // Include the model's cutoff and nearest samples on both sides.
+ const chosen=options.findIndex(([mins])=>mins===mc.cut);
+ const picks=new Set();
+ for(const i of [0,options.length-1,chosen,chosen-1,chosen+1,...[1,2,3].map(q=>Math.round(q*(options.length-1)/4))]){
+   if(i>=0&&i<options.length)picks.add(i);
+   if(picks.size===5)break;
+ }
+ const points=options.length<=5?options:[...picks].sort((a,b)=>a-b).map(i=>options[i]);
+ $('mcRuntime').hidden=typeof mc.feasible!=='boolean';
+ $('mcRuntimeNote').textContent='Chance of meeting all targets if you reduce at each time. The dashed line marks your '+target+'% target.';
+ const chart=$('mcTimeline');
+ chart.style.setProperty('--target',target+'%');
+ chart.style.gridTemplateColumns='repeat('+Math.max(1,points.length)+',minmax(0,1fr))';
+ chart.hidden=$('mcRuntimeNote').hidden=!points.length;
+ chart.replaceChildren(...points.map(([mins,score])=>{
+    const col=document.createElement('div');
+    col.className='mcSlot'+(score>=target?' pass':'');
+    const at=mc.start+mins;
+    col.innerHTML='<b>'+mcPercent(score)+'</b><span class="mcBar"><i style="height:'+score+'%"></i></span><small>'+stamp(at)+(at>=1440&&!live.preDawn?' +1':'')+'</small>';
+    return col;
+ }));
+ const deadline=mc.cut==null?2160:mc.start+mc.cut;
+ const cutoff=mc.cut==null?'Through noon':deadline<=o.start?'Reduce now':'Reduce by '+stamp(deadline)+(deadline>=1440&&!live.preDawn?' tomorrow':'');
+ const passed=mc.cut!=null&&deadline<o.start;
+ $('mcCutoff').textContent=mc.feasible?'Simulation · '+cutoff+(!passed&&Number.isFinite(mc.planSuccess)?' · '+mcPercent(mc.planSuccess):''):
+    'No eligible plan meets the '+target+'% target.';
+ $('mcFine').textContent=[mc.reason||(!mc.applied&&mc.feasible&&deadline<o.start?'Waiting for an updated estimate.':'') ,mc.applied&&Number.isFinite(mc.originalCut)?'Standard deadline '+stamp(o.start+mc.originalCut)+'.':'',
+    'Success means staying above the grid threshold, keeping the morning reserve, respecting inverter limits and fitting any scheduled start. Reaching maximum charge is optional.'].filter(Boolean).join(' ');
+}
+function renderMonteAccuracy(){
+ const mc=live.engine.mc,l=mc?.learning;
+ $('mcAccuracy').hidden=!mc||applied.mcMode==='off';
+ if($('mcAccuracy').hidden)return;
+ $('mcProgress').textContent=mc.status==='Error'?'Error':l?.ready?'Ready':'Learning';
+ const pp=n=>Number.isFinite(n)?n.toFixed(1)+' pts':'—';
+ const num=n=>Number.isFinite(n)?n.toFixed(3):'—';
+ const rows=(id,entries)=>$(id).replaceChildren(...entries.map(([name,value])=>{
+   const row=document.createElement('div'),b=document.createElement('b');
+   row.className='groupline row';b.textContent=value;row.append(name,b);return row;
+ }));
+ $('mcFeedback').textContent=(mc.reason?mc.reason+' ':'')+'The blue band aims to contain 90% of battery readings. Lower error means a closer forecast.';
+ rows('mcScores',[
+   ['One-hour checks',(l?.samples||0)+' over '+(l?.days||0)+(l?.days===1?' day':' days')],
+   ['Inside the band',mcPercent(l?.coverage)],
+   ['Simulation error',pp(l?.mae)],
+   ['Standard forecast error',pp(l?.baselineMae)],
+   ['Uncertainty adjustment',Number.isFinite(l?.scale)?l.scale.toFixed(2)+'×':'—']
+ ]);
+ rows('mcOvernight',[
+   ['Nights checked',l?.nights||0],['Predicted grid-free rate',mcPercent(l?.predicted)],
+   ['Actual grid-free rate',mcPercent(l?.observed)],['Grid score · simulation',num(l?.brier)],
+   ['Grid score · standard',num(l?.baselineBrier)],['Sunrise checks',l?.overnightSamples||0],
+   ['Sunrise error · simulation',pp(l?.overnightMae)],['Sunrise error · standard',pp(l?.overnightBaselineMae)],
+   ['Sunrise inside the band',mcPercent(l?.overnightCoverage)]
+ ]);
+}
 function drawFuture(id){
  const _s=live.engine.series;
  if(_s&&Array.isArray(_s.t)&&_s.t.length>=2&&Array.isArray(_s.soc?.expected)&&_s.soc.expected.length===_s.t.length){
   const _n=_s.t.length,_compact=$(id).clientWidth<540,_steps=Math.min(_n-1,_compact?4:7);
   const _labels=Array.from({length:_steps+1},(_,k)=>Math.round(k*(_n-1)/_steps)).map(i=>[i,clockAt(_s.t[i])]);
-  const _exp=_s.soc.expected;
+  const _exp=_s.soc.expected,band=mcBand(_s.t);
+  $('mcBandKey').hidden=!band;
   const r=live.engine.result,ok=r.expected.ok,lines=[{data:_exp,col:ok?mint:red,area:true,width:2.5}],marks=[];
   const axis=mins=>{const ts=_s.t[0]+mins*60,k=_s.t.findIndex(t=>t>=ts);return k<1?0:k-1+(ts-_s.t[k-1])/(_s.t[k]-_s.t[k-1])};
   const hasPlan=r.reduce_in!=null&&r.planned.ok;
@@ -1268,8 +1502,8 @@ function drawFuture(id){
 
   }
   if(r.expected.grid>0)marks.push([axis(r.expected.grid),o.gridLevel,red,stamp(r.start+r.expected.grid)]);
-  plot(id,{times:_s.t,series:lines,labels:_labels,count:_n,yMax:100,ticks:[0,20,40,60,80,100].filter(v=>Math.abs(o.gridLevel-v)>9).concat(o.gridLevel).sort((a,b)=>a-b),unit:'%',threshold:o.gridLevel,marks,
-  tooltip:i=>'<b>'+clockAt(_s.t[i])+'</b><br>Current load · '+pc(_exp[i])+(hasPlan?'<br>Plan · '+pc(_s.soc.planned[i]):'')+'<br>Solar · '+wfmt(_s.pv_w[i])+' · Home · '+wfmt(_s.load_w[i]+_s.geyser_w[i])});
+  plot(id,{times:_s.t,band,series:lines,labels:_labels,count:_n,yMax:100,ticks:[0,20,40,60,80,100].filter(v=>Math.abs(o.gridLevel-v)>9).concat(o.gridLevel).sort((a,b)=>a-b),unit:'%',threshold:o.gridLevel,marks,
+  tooltip:i=>'<b>'+clockAt(_s.t[i])+'</b><br>Current load · '+pc(_exp[i])+(hasPlan?'<br>Plan · '+pc(_s.soc.planned[i]):'')+(band?'<br>90% range · '+Math.round(band[0][i])+'–'+Math.round(band[2][i])+'%<br>Median · '+pc(band[1][i]):'')+'<br>Solar · '+wfmt(_s.pv_w[i])+' · Home · '+wfmt(_s.load_w[i]+_s.geyser_w[i])});
   $('planKey').hidden=!hasPlan;
   $('holdKey').style.setProperty('--key',ok?mint:red);
 
@@ -1342,7 +1576,7 @@ function renderDay(){
  $('nightLow').textContent=pc(plan.low);$('nightLow').style.color=plan.ok?mint:gold;
  $('lowNote').textContent='At '+stamp(plan.when);
  $('lowLabel').textContent=live.preDawn?'Morning low':'Overnight low';
- drawFuture('future');
+ drawFuture('future');renderMonte();
 }
 function renderDetails(){
  const r=live.engine.result,plan=r.planned,keep=r.expected;
@@ -1553,6 +1787,11 @@ function renderHealth(){
  const active=running?'Running':failed?'Error':'Waiting';
  const rows=[['Haldex Engine',active,running?'Battery forecast and load limits':failed?'Forecast update failed':live.waiting]];
  const add=(name,state,detail)=>rows.push([name,running?state:'Waiting',running?detail:'Waiting for a fresh forecast']);
+ const mc=e.mc;
+ if(mc){
+   const state=applied.mcMode==='off'?'Off':mc.status==='Error'?'Error':!mcReady(mc)?'Waiting':mc.learning?.ready?'Ready':'Learning';
+   add('Monte Carlo',state,mc.reason||(state==='Off'?'Simulations disabled':state==='Waiting'?'Waiting for fresh simulations':mc.applied?'Adjusting load guidance':applied.mcMode==='compare'?'Compare only':'Standard deadline in use'));
+ }
  add('Battery and load','Ready','Charge and household demand');
  add('Power flow',live.battery==null||live.present==null||live.grid==null?'Limited':'Ready',
    [live.battery==null?'Battery power missing':powerBalance().state,live.present==null?'Grid status unknown':live.present?'Grid connected':'Grid offline',live.grid==null?'Import unknown':''].filter(Boolean).join(' · '));
@@ -1637,7 +1876,7 @@ return {readPower(packet){
    conflict=dirty&&(conflict||!equalConfig(applied,incoming))&&!equalConfig(getForm(),incoming);
    applied={...defaults,...incoming};revision=live.engine.revision;
    if(!dirty){
-     $('adaptive').checked=applied.adaptive;
+     fillMonte(applied);$('adaptive').checked=applied.adaptive;
      for(const [key] of params)$('set-'+key).value=applied[key];
    }
  }

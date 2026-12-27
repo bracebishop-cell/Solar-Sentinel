@@ -20,6 +20,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 
 from . import DOMAIN, KEY, VERSION
+from .mc_control import evaluate
 from .learning import adjustment, overnight, report
 from .model import (
     AUTO_MIN,
@@ -455,6 +456,7 @@ class Forecast(SensorEntity):
         self.ids = {**DEFAULT_IDS, **data.get("ids", {})}
         self.settings = {**DEFAULTS, **data.get("settings", {})}
         self.lock = asyncio.Lock()
+        self.mc_cache = None
         self.samples = []
         self.closed = False
         self.next_train = self.next_meter = 0
@@ -553,6 +555,7 @@ class Forecast(SensorEntity):
                 "meter",
                 "sun_cache",
                 "solar_history",
+                "mc_history",
             )
             if k in self.data
         }
@@ -589,7 +592,9 @@ class Forecast(SensorEntity):
                 if k not in ("batteryPower", "gridVoltage")
             )
             reuse = same_inputs and all(
-                merged[k] == self.settings[k] for k in merged if k != "solarMode"
+                merged[k] == self.settings[k]
+                for k in merged
+                if k not in ("solarMode", "mcMode", "mcTarget")
             )
             # Changing the solar source reuses the current comparison and
             # completed observations, but drops in-flight scoring windows.
@@ -597,6 +602,13 @@ class Forecast(SensorEntity):
                 for key in ("scores", "nights", "training"):
                     if key in self.data:
                         data[key] = self.data[key]
+            if (
+                reuse
+                and merged["solarMode"] == self.settings["solarMode"]
+                and "mc_history" in self.data
+            ):
+                data["mc_history"] = dict(self.data["mc_history"])
+                data["mc_history"].pop("pending", None)
             if same_inputs:
                 if all(merged[k] == self.settings[k] for k in ("ceiling", "pvPeak")):
                     data["solar_history"] = self.data.get("solar_history", {})
@@ -617,6 +629,8 @@ class Forecast(SensorEntity):
         await self.tick()
 
     def invalidate(self):
+        self.mc_cache = None
+        self.data.get("mc_history", {}).pop("pending", None)
         self._cancel_expiry()
         self.snapshot = None
         self.hass.data.setdefault(DOMAIN, {})["series_payload"] = {
@@ -684,6 +698,7 @@ class Forecast(SensorEntity):
             "training": self.data.get("training", "Waiting"),
             "scores": scores(self.data),
             "result": forecast,
+            "mc": self.data.get("mc") if forecast else None,
             "gauges": self.data.get("gauges"),
             "shape": shape_payload(profile) if profile else None,
             "windows": self.data.get("windows"),
@@ -875,9 +890,17 @@ class Forecast(SensorEntity):
         if "overnight" in self.data:
             night_data["overnight"] = dict(self.data["overnight"])
 
+        history = self.data.get("mc_history", {})
+        cache = self.mc_cache
+
         def _compute_all():
             traces = {}
             fc = calculate(x, self.settings, profile, trace=traces)
+            # Snapshot the deterministic forecast for independent scoring.
+            overnight(night_data, minute, x, fc, traces, profile)
+            fc, traces, mc, updated, cached = evaluate(
+                minute, x, self.settings, profile, fc, traces, history, cache
+            )
             budget, surplus_info = surplus_detail(
                 x, self.settings, profile, trace=traces
             )
@@ -897,8 +920,18 @@ class Forecast(SensorEntity):
             s10 = build_series(
                 x, self.settings, profile, now, res=fc, traces=traces, step=10
             )
-            overnight(night_data, minute, x, fc, traces, profile)
-            return fc, budget, gauges, windows, s15, s10, surplus_info
+            return (
+                fc,
+                budget,
+                gauges,
+                windows,
+                s15,
+                s10,
+                surplus_info,
+                mc,
+                updated,
+                cached,
+            )
 
         (
             forecast,
@@ -908,6 +941,9 @@ class Forecast(SensorEntity):
             s15,
             s10,
             surplus_info,
+            mc,
+            updated,
+            cached,
         ) = await self.hass.async_add_executor_job(_compute_all)
         # A sensor may disappear or the entry may unload while the executor
         # works. Never bring a stale forecast back to life on completion.
@@ -923,6 +959,8 @@ class Forecast(SensorEntity):
             self.publish("Check " + str(err), None, None)
             return
         self.data.pop("overnight", None)
+        self.mc_cache = cached
+        self.data.update(mc=mc, mc_history=updated)
         self.data.update(night_data)
         track(self.data, minute, x["soc"], x["grid"], forecast["expected"])
 
