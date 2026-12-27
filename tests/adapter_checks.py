@@ -456,7 +456,7 @@ async def regressions():
     )
 
 
-async def active_cycle():
+async def active_cycle(stop=False):
     """At 13:20 an automatic 12:42 start has 52 minutes left."""
     Clock.clock = datetime(2026, 12, 27, 13, 20, tzinfo=m.ZONE)
     start = Clock.clock - timedelta(minutes=38)
@@ -488,6 +488,30 @@ async def active_cycle():
     assert x["raw"] == 850 and x["heater"] == 3000
     assert saved["result"]["heat"]["activeMinutes"] == 52
     assert saved["series"]["load_w"][0] + saved["series"]["geyser_w"][0] == 3850
+    if stop:
+        Clock.clock = start + timedelta(minutes=79)
+        for key in ("soc", "load", "energy", "pv", "grid"):
+            h.states[s.ids[key]].last_updated = Clock.clock
+        h.states[s.ids["load"]].state = "1.047"
+        h.states[s.ids["breaker"]].state = "off"
+        h.states[s.ids["breaker"]].last_changed = Clock.clock - timedelta(seconds=10)
+        power.last_updated = Clock.clock - timedelta(seconds=20)
+        await s.tick()
+        assert s.last["inputs"]["raw"] == 1047
+        assert s.last["result"]["heat"]["state"] == "Switched off"
+        power.last_updated = Clock.clock
+        power.state = "0"
+        await s.tick()
+        stopped = s.last
+        heat = stopped["result"]["heat"]
+        assert heat["state"] == "Switched off" and not heat["blocked"]
+        assert not heat["scheduled"] and not heat["activeMinutes"]
+        assert heat["remaining"] == 0 and not any(stopped["series"]["geyser_w"])
+        assert not stopped["inputs"]["notes"]
+        h.states[s.ids["autoRun"]].state = "off"
+        await s.tick()
+        assert s.last["result"]["heat"]["state"] == "Run recorded"
+        return stopped
     power.last_updated = start - timedelta(minutes=4)
     old = m.inputs(h, s.ids, Clock.clock, 400000)
     assert old["heater"] == 0 and old["notes"]
@@ -523,6 +547,7 @@ async def active_cycle():
 
 if __name__ == "__main__":
     asyncio.run(active_cycle())
+    asyncio.run(active_cycle(stop=True))
     asyncio.run(regressions())
     asyncio.run(fixtures())
     print("Adapter checks passed")

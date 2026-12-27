@@ -565,6 +565,11 @@ def schedule(x, c, p):
         state = "Manual"
     elif active:
         state = "Auto running"
+    elif switch is False and auto is True and x.get("autoSeen"):
+        # The HA delay keeps autoRun on even after the breaker is switched off.
+        # Only trust a run we actually observed. The helper alone can precede
+        # a failed switch-on. No claim about water temperature or who stopped it.
+        state = "Switched off"
     elif auto is True or (
         ran is True and not x.get("autoSeen") and not (x.get("used") or 0)
     ):

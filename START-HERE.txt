@@ -1,4 +1,4 @@
-Solar Sentinel 4.3.1 for Home Assistant
+Solar Sentinel 4.3.2 for Home Assistant
 
 1. Install or update the integration with HACS. For manual installation copy the complete custom_components/solar_sentinel folder into /config/custom_components/.
 2. Restart Home Assistant. Add Solar Sentinel under Devices & services if this is a new installation.
@@ -7,6 +7,6 @@ Solar Sentinel 4.3.1 for Home Assistant
 
 The card needs the v4 integration. Existing engine settings are retained. Re-enter any edits that were only saved in the old browser. Daily heating remains under your existing controls.
 
-Check v4.3.1 at the bottom of Settings. Confirm the assigned power and cumulative energy sensors, geyser breaker, automatic-run helper and ran-today helper. The Haldex Engine uses the supplied schedule in SAST. It cannot guarantee a start on low-solar days.
+Check v4.3.2 at the bottom of Settings. Confirm the assigned power and cumulative energy sensors, geyser breaker, automatic-run helper and ran-today helper. The Haldex Engine uses the supplied schedule in SAST. It cannot guarantee a start on low-solar days.
 
 Power flow is always visible below the battery graph. Check the Battery power and Grid voltage assignments in Settings. This inverter reports negative watts when charging. Use Status for diagnostics and Accuracy for the shared forecast source.

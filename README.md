@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v4.3.1** at the bottom of Settings. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v4.3.2** at the bottom of Settings. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -24,6 +24,8 @@ The Haldex Engine estimates when to reduce household demand so the geyser can st
 The model uses the supplied schedule in SAST. It does not read changes to automation YAML. It follows the noon check and an upward crossing above 89% before 16:00. It plans for a full 90 minutes by 17:00, so 15:30 is the latest recommended start. A 45-minute manual run does not replace the daily automatic run. The forecast is recalculated each minute. Conditions can change.
 
 The engine projects the battery minute by minute. It tests each candidate load duration with the usual hourly household demand after the cutoff. It simulates the scheduled load only when eligible and checks grid use, the morning reserve and the inverter limit. An integer SOC sensor is projected to reach 90% for the above-89 trigger. A battery already high after a missed noon check needs another crossing. The spare power budgets and load checks apply the same start and finish limits.
+
+When an observed automatic run stops while the timer helper remains on, Solar shows **Switched off** and the forecast releases the remaining heating reserve. This does not confirm water temperature. A failed start, conflicting newer power reading or expired timer with the breaker still on still warrants a check.
 
 The breaker and two input booleans are optional read-only assignments. The default 3,000 W element reserves up to 4.5 kWh per full automatic cycle. Switch age estimates time left. Missing helper readings are flagged. A run flag alone cannot prove that water heated. Before sunrise the forecast stops at noon, so recheck the geyser window after sunrise.
 

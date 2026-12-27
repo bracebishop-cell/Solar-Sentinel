@@ -212,6 +212,21 @@ def inputs(hass, ids, now, baseline, cache=None):
         and changed <= power_at <= now
     ):
         heater_source = "cycle"
+    # A positive reading from before the switch-off cannot establish continued
+    # draw. Leave any newer conflicting reading for the normal breaker check.
+    if (
+        off
+        and changed
+        and changed.tzinfo
+        and power_at
+        and power_at.tzinfo
+        and power_at < changed <= now
+        and valid(heater)
+        and heater > 300
+    ):
+        heater_source = "breaker"
+        heater_known = False
+        heater = 0
     if heater_source == "household":
         if heater is None:
             reason = "unavailable or wrong unit"

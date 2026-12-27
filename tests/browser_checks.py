@@ -11,6 +11,7 @@ records = asyncio.run(fixtures())
 heavy = asyncio.run(heavy_load())
 morning = asyncio.run(morning_load())
 cycle = asyncio.run(active_cycle())
+stopped = asyncio.run(active_cycle(stop=True))
 source = Path("custom_components/solar_sentinel/www/solar-sentinel.js").read_text()
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_BIN"))
@@ -251,6 +252,11 @@ with sync_playwright() as pw:
         assert run("el('warnings').hidden && el('cycle').textContent==='Auto running'")
         assert run("el('cycleNote').textContent.includes('52m') && el('cycleNote').textContent.includes('3,000 W')")
         assert run("el('feedStatus').textContent==='Live'")
+        run("e=>frameUpdate(e)", stopped)
+        assert run("el('heatPlan').hidden && el('cycle').textContent==='Switched off'")
+        assert run("!d.body.innerText.includes('Check the geyser breaker')")
+        run("nav('overview')")
+        assert run("el('command').textContent!=='Check equipment'")
         morning["inputs"]["battery_w"] = 758
         run("e=>{frameUpdate(e);nav('overview')}", morning)
         pg.wait_for_timeout(200)
@@ -278,7 +284,7 @@ with sync_playwright() as pw:
             if width == 390:
                 pg.set_viewport_size({"width": 390, "height": 1350})
                 pg.wait_for_timeout(500)
-                pg.screenshot(path="/tmp/Solar-Sentinel-4.3.1-Morning.png")
+                pg.screenshot(path="/tmp/Solar-Sentinel-4.3.2-Morning.png")
                 pg.set_viewport_size({"width": 390, "height": 900})
         run("nav('solar')")
         assert run(

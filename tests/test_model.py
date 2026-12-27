@@ -620,6 +620,10 @@ def test_actual_helpers_manual_timer_and_reboot():
     assert M.calculate(dict(x, minute=1000), CFG, p)["heat"]["state"] == "Late run"
     x.update(breaker=False, heater=0, autoRun=False, used=0)
     assert M.calculate(x, CFG, p)["heat"]["state"] == "Check run"
+    assert M.schedule(dict(x, autoRun=True), CFG, p)["blocked"]
+    assert M.schedule(dict(x, autoRun=True, autoSeen=True, heater=3000), CFG, p)[
+        "blocked"
+    ]
     x.update(autoSeen=True, ranToday=False, minute=1030)
     assert M.calculate(x, CFG, p)["heat"]["state"] == "Run recorded"
 
