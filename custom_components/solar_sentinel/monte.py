@@ -73,7 +73,6 @@ def _paths(intervals, x, c, p, fc, seed, scale, count):
     load_sd = p["spread"] * scale
     solar_sd = p["solarSpread"] * scale
     max_load = c.get("inverterLimit", 12000)
-    base = fc["base"]
     heat = fc["heat"]
     hot = heat["watts"]
     # Metered daily Wh / element W estimates equivalent on-minutes, not the
@@ -130,11 +129,11 @@ def _paths(intervals, x, c, p, fc, seed, scale, count):
                 blend = min(1, (t - start) / 60)
                 sun = max(0, 1 + blend * (pv_day + solar_sd * 0.6 * cloud))
                 error = blend * (demand_day + load_sd * 0.835 * load)
-            # A held appliance cannot be wished away by a low household draw.
-            floor_w = min(reduced, base)
-            adjusted = max(floor_w, reduced + error)
-            keep = max(held, held + adjusted - reduced)
-            cut = adjusted
+            # Vary the household component symmetrically. Keep the extra
+            # appliance load identical across the paired hold/cut scenarios.
+            delta = clamp(error, -reduced, reduced)
+            keep = held + delta
+            cut = reduced + delta
             heating = active * clamp((active_end - t) / (u - t), 0, 1) if active else 0
             power = min(pv_cap, pv * sun) - buffer - heating
             available = max_load - active

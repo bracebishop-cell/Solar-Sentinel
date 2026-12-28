@@ -6,7 +6,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v5.0.0** at the bottom of Settings. The integration adds the card automatically.
+3. Refresh the dashboard or completely reopen the companion app. Verify **v5.0.1** at the bottom of Settings. The integration adds the card automatically.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 Add this card to a dashboard tab.
@@ -89,8 +89,8 @@ Solar Sentinel compares the Home Assistant forecast with an adaptive version. Th
 
 The **Status** button opens checks for the Haldex Engine, input readings, solar prediction, learning, scheduled load and spare power. Learning can continue while the main forecast runs. Waiting or error states suppress live advice until the forecast recovers.
 
-- **Battery power** defaults to `sensor.home_entrance_home_inverter_battery_power`. Negative means charging and positive means discharging. A missing value shows as unavailable. Solar minus household demand is not a battery measurement.
-- **Grid voltage** defaults to `sensor.home_entrance_home_inverter_grid_voltage`. On this 230 V installation, 100–300 V indicates supply and 0–10 V without import indicates an outage. Import is measured separately. A connected grid can supply 0 W.
+- **Battery power** uses the assigned battery sensor. Negative means charging and positive means discharging. A missing value shows as unavailable. Solar minus household demand is not a battery measurement.
+- **Grid voltage** uses the assigned voltage sensor. For 230 V systems, 100–300 V indicates supply and 0–10 V without import indicates an outage. Import is measured separately. A connected grid can supply 0 W.
 - Both assignments are optional and editable in Settings. The live display uses a two-minute freshness window. The existing forecast still accepts grid readings up to ten minutes old.
 
 ## Inputs and learning

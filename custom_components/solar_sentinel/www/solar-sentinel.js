@@ -445,7 +445,8 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 <div class="plotarea">
 <div class="legend"><span class="key" id="holdKey">Current load</span><span class="key" id="planKey" style="--key:#63dab1">After reduction</span><span class="key dash" style="--key:#e8b273" id="thresholdLabel"></span></div>
 <div class="chart" id="future" tabindex="0" aria-label="Battery forecast without grid power. Use the arrow keys to read each time."></div>
-<div class="mcKey" hidden id="mcBandKey">Current load · 90% range and dotted median</div>
+<div class="mcKey" hidden id="mcBandKey">90% model range · Dotted median</div>
+<div id="gridExplain" hidden style="font-size:12px;color:#c1cad5;margin:6px 0"></div>
 <div class="skyTimes"><span id="setTime"></span><span id="riseTime"></span></div><div class="figures">
 <div><span>Battery now</span><b id="batteryNow"></b><small id="batteryState"></small></div>
 <div><span id="sunLabel">At sunset</span><b id="evening"></b><small id="eveningNote"></small></div>
@@ -631,7 +632,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v5.0.0</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v5.0.1</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>
@@ -1351,16 +1352,36 @@ function renderPower(){
  $('balance').textContent=net==null?'Unavailable':wfmt(Math.abs(net));
  $('balance').style.color=color;
 }
+// The engine still evaluates every minute through the next noon.
+// Only the presentation distinguishes a small reserve miss from a real cut.
+function loadAdvice(r,c=o){
+ const k=r.expected,at=r.reduce_in;
+ const heavy=!!live.engine.load_banner?.detected&&!live.isSpike;
+ const normal=!heavy&&live.engine.inputs.raw<=r.base+100&&!(live.engine.inputs.heater>300);
+ const risk=r.heat.blocked||k.grid!=null||k.overloaded||!k.geyser_ok||
+   live.soc<=c.gridLevel||live.engine.mc?.applied===true&&at!=null;
+ const small=at!=null&&r.planned.ok&&!risk&&k.low>c.gridLevel&&
+   Math.abs(live.engine.inputs.raw-r.next_w)<100&&k.low>=c.goal-3;
+ const later=at!=null&&at>180&&!heavy&&r.planned.ok&&!r.heat.blocked&&
+   live.soc>c.gridLevel&&!k.overloaded;
+ const tomorrow=at!=null&&Math.floor((r.start+at)/1440)>Math.floor(r.start/1440);
+ return {normal,small,later,tomorrow,green:live.soc>c.gridLevel&&!r.heat.blocked&&(k.ok&&at==null||small||later)};
+}
 function forecastWords(r,c=o){
  const at=r.reduce_in,next=wfmt(r.next_w);
  if(r.heat.blocked)return {label:'Check equipment',title:'Check breaker',note:'See the Solar tab for details.'};
  if(r.heat.scheduled&&!r.planned.geyser_ok)return {label:'Schedule at risk',title:'Reduce now',note:'Check the Solar tab for details.'};
  if(r.heat.scheduled&&r.planned.overloaded)return {label:'Inverter limit at risk',title:'Reduce now',note:'Leave power available for scheduled loads.'};
  if(live.soc<=c.gridLevel)return {label:'Battery at threshold',title:live.grid>100?'Grid in use':'At '+pc(live.soc),note:live.grid==null?'Import reading unavailable':live.grid>100?'Importing '+wfmt(live.grid):'No significant grid import measured'};
- if(at==null)return {label:'Current load on track',title:'Through noon',note:dayText(2160)+' · Target '+c.goal+'%'};
+ const a=loadAdvice(r,c);
+ const label=a.normal?'Normal household load':'Current load';
+ if(at==null||a.small)return {label,title:'On track',note:a.small?
+   'No change needed now · Estimated low '+pc(r.expected.low)+' · Target '+pc(c.goal):
+   'No reduction needed · Morning target '+pc(c.goal)};
+ if(a.later)return {label,title:'OK for now',note:'Reduce to '+next+' by '+(a.tomorrow?'tomorrow at ':'')+stamp(r.start+at)};
  if(!r.planned.ok)return {label:'Morning target at risk',title:'Reduce now',note:'Even at '+next+' the low is '+pc(r.planned.low)};
  if(at===0)return {label:'Protect the '+c.goal+'% target',title:'Reduce now',note:'Aim for '+next};
- return {label:'Reduce load by',title:stamp(r.start+at),note:(at<60?at+' min':duration(at))+' left · then aim for '+next};
+ return {label:a.tomorrow?'Reduce tomorrow by':'Reduce load by',title:stamp(r.start+at),note:(at<60?at+' min':duration(at))+' left · then aim for '+next};
 }
 
 function mcControls(values){
@@ -1479,6 +1500,10 @@ function renderMonteAccuracy(){
    ['Sunrise inside the band',mcPercent(l?.overnightCoverage)]
  ]);
 }
+function gridExplanation(){
+  $('gridExplain').textContent='Below '+pc(o.gridLevel)+' shows battery demand without grid support.'+
+    (live.present===true?' Grid available now.':live.present===false?' Grid offline now.':'');
+}
 function drawFuture(id){
  const _s=live.engine.series;
  if(_s&&Array.isArray(_s.t)&&_s.t.length>=2&&Array.isArray(_s.soc?.expected)&&_s.soc.expected.length===_s.t.length){
@@ -1486,16 +1511,20 @@ function drawFuture(id){
   const _labels=Array.from({length:_steps+1},(_,k)=>Math.round(k*(_n-1)/_steps)).map(i=>[i,clockAt(_s.t[i])]);
   const _exp=_s.soc.expected,band=mcBand(_s.t);
   $('mcBandKey').hidden=!band;
-  const r=live.engine.result,ok=r.expected.ok,lines=[{data:_exp,col:ok?mint:red,area:true,width:2.5}],marks=[];
+  const below=_exp.some(v=>v<o.gridLevel)||band?.[0].some(v=>v<o.gridLevel);
+  $('gridExplain').hidden=!below;
+  gridExplanation();
+  const r=live.engine.result,advice=loadAdvice(r),ok=advice.green,lines=[{data:_exp,col:ok?mint:red,area:true,width:2.5}],marks=[];
   const axis=mins=>{const ts=_s.t[0]+mins*60,k=_s.t.findIndex(t=>t>=ts);return k<1?0:k-1+(ts-_s.t[k-1])/(_s.t[k]-_s.t[k-1])};
-  const hasPlan=r.reduce_in!=null&&r.planned.ok;
-  // The forecasts coincide before the reduction. Leave that part red,
-  // then draw the plan from the exact split between compact samples.
+  const hasPlan=r.reduce_in!=null&&r.planned.ok&&!advice.small;
+  // When action is distant, only the section beyond the cutoff turns red.
+  // Interpolate the split between compact chart samples.
   if(hasPlan){
    const pos=axis(r.reduce_in),i=Math.floor(pos);
    const split=_exp[i]+((_exp[i+1]??_exp[i])-_exp[i])*(pos-i);
    const following=_s.soc.planned.slice(i+1);
    const x=[pos,...following.map((_,j)=>i+j+1)];
+   if(ok)lines.push({x,data:[split,..._exp.slice(i+1)],col:red,width:2.5});
    // Let both colours show through when the paths are only a pixel apart.
    const close=following.every((v,j)=>Math.abs(v-_exp[i+1+j])<1.5);
    lines.push({x,data:[split,...following],col:mint,width:2.8,dash:close});
@@ -1505,7 +1534,8 @@ function drawFuture(id){
   plot(id,{times:_s.t,band,series:lines,labels:_labels,count:_n,yMax:100,ticks:[0,20,40,60,80,100].filter(v=>Math.abs(o.gridLevel-v)>9).concat(o.gridLevel).sort((a,b)=>a-b),unit:'%',threshold:o.gridLevel,marks,
   tooltip:i=>'<b>'+clockAt(_s.t[i])+'</b><br>Current load · '+pc(_exp[i])+(hasPlan?'<br>Plan · '+pc(_s.soc.planned[i]):'')+(band?'<br>90% range · '+Math.round(band[0][i])+'–'+Math.round(band[2][i])+'%<br>Median · '+pc(band[1][i]):'')+'<br>Solar · '+wfmt(_s.pv_w[i])+' · Home · '+wfmt(_s.load_w[i]+_s.geyser_w[i])});
   $('planKey').hidden=!hasPlan;
-  $('holdKey').style.setProperty('--key',ok?mint:red);
+  $('holdKey').style.setProperty('--key',ok&&!hasPlan?mint:red);
+  $('holdKey').textContent=ok&&hasPlan?'If unchanged after '+stamp(r.start+r.reduce_in):'Current load';
 
  }
 
@@ -1552,7 +1582,7 @@ function renderHeat(r){
  $('heatAdvice').textContent=note;
 }
 function renderDay(){
- const r=live.engine.result,keep=r.expected,plan=r.planned,words=forecastWords(r);
+ const r=live.engine.result,keep=r.expected,quiet=loadAdvice(r).small,plan=quiet?keep:r.planned,words=forecastWords(r);
  $('date').textContent=dateText();
  $('thresholdLabel').textContent='Grid '+o.gridLevel+'%';
  $('gridHelp').textContent='The battery threshold is '+o.gridLevel+'%.';
@@ -1562,7 +1592,7 @@ function renderDay(){
  $('command').textContent=words.label;$('deadline').textContent=words.title;$('deadline').classList.toggle('compact',words.title.length>6);
  const reason=$('reason');
  reason.textContent=words.note;
- if(words.label==='Reduce load by'){
+ if(words.label==='Reduce load by'||words.label==='Reduce tomorrow by'){
    const [left,goal]=words.note.split(' · '),bold=document.createElement('b');
    bold.textContent=left;reason.replaceChildren(bold,' · '+goal);
  }
@@ -1572,14 +1602,14 @@ function renderDay(){
  $('riseTime').innerHTML=icon('rise')+'Sunrise <b>'+(live.missingSun?'—':stamp((live.rise-epoch)/60000))+'</b>';
  $('sunLabel').textContent=plan.evening==null?'At sunrise':'At sunset';
  $('evening').textContent=pc(plan.evening??plan.rise);
- $('eveningNote').textContent=r.reduce_in==null?'Current load':plan.ok?'With plan':'If reduced';
+ $('eveningNote').textContent=quiet||r.reduce_in==null?'Current load':plan.ok?'With plan':'If reduced';
  $('nightLow').textContent=pc(plan.low);$('nightLow').style.color=plan.ok?mint:gold;
  $('lowNote').textContent='At '+stamp(plan.when);
  $('lowLabel').textContent=live.preDawn?'Morning low':'Overnight low';
  drawFuture('future');renderMonte();
 }
 function renderDetails(){
- const r=live.engine.result,plan=r.planned,keep=r.expected;
+ const r=live.engine.result,plan=loadAdvice(r).small?r.expected:r.planned,keep=r.expected;
  $('at').textContent=stamp(o.start)+' · SAST';
 
  $('dawn').textContent=plan.dawn==null?'After noon':stamp(plan.dawn);
@@ -1626,6 +1656,11 @@ function ssHorizon(r){
 
 // 2. Load detection banner
 // Infer the household balance from available meter inputs, not battery telemetry.
+function meterGap(){
+ if(!live.engine.inputs?.pv_known||![live.battery,live.grid,o.pv,o.watts].every(Number.isFinite))return null;
+ const gap=Math.abs(o.pv+live.grid+live.battery-o.watts);
+ return gap>=Math.max(100,0.1*o.watts)?wfmt(gap)+' meter difference':null;
+}
 function powerBalance(){
  const b=live.battery;
  const state=b==null?'Unknown':b<0?'Charging':b>0?'Discharging':'Idle';
@@ -1633,6 +1668,8 @@ function powerBalance(){
  if(live.grid>0)parts.push('Grid supplies '+wfmt(live.grid));
  if(b!=null)parts.push(b<0?'Charging at '+wfmt(-b):b>0?'Battery supplies '+wfmt(b):'Battery idle');
  else parts.push('Battery power unknown');
+ const gap=meterGap();
+ if(gap)parts.push(gap);
  return {state,note:parts.join(' · ')};
 }
 function ssBanner(){
@@ -1644,7 +1681,7 @@ function ssBanner(){
  el.hidden=false;
  el.classList.toggle('heavy',heavy);
  if(el._html!==html){el.innerHTML=html;el._html=html}
- el.style.setProperty('--ss-c',heavy?'#ff7378':live.engine.result.expected.ok?mint:gold);
+ el.style.setProperty('--ss-c',heavy?'#ff7378':loadAdvice(live.engine.result).green?mint:gold);
 }
 
 // 3. Tomorrow’s outlook
@@ -1679,7 +1716,7 @@ function ssOverview(r){
  const confidence=uncertain?'Limited':e.training==='Ready'&&live.model.shapeSource==='learned'&&e.overnight.samples>=7?'Good':'Learning';
  const items=[
  [short?'Until sunset':'Extra · 1 hr',watts?wfmt(watts):d.source==='night'?'Night':!d.available?'Unknown':'None',watts?mint:gray,'Extra power above the current load, checked through the next morning.'],
- ['Current load',r.reduce_in==null?'To noon':r.reduce_in?duration(r.reduce_in):'Reduce now',r.reduce_in==null?mint:gold,'How long this load can continue before you should reduce it.'],
+ ['Current load',loadAdvice(r).small?'On track':r.reduce_in==null?'To noon':r.reduce_in?duration(r.reduce_in):'Reduce now',loadAdvice(r).green?mint:gold,'How long this load can continue before you should reduce it.'],
  ['Confidence',confidence,uncertain?gold:mint,'Based on input availability, learned hours and completed nights. This is a data quality guide.']];
  const key=JSON.stringify(items),el=$('headroom');
  if(el._key!==key){
@@ -1793,8 +1830,8 @@ function renderHealth(){
    add('Monte Carlo',state,mc.reason||(state==='Off'?'Simulations disabled':state==='Waiting'?'Waiting for fresh simulations':mc.applied?'Adjusting load guidance':applied.mcMode==='compare'?'Compare only':'Standard deadline in use'));
  }
  add('Battery and load','Ready','Charge and household demand');
- add('Power flow',live.battery==null||live.present==null||live.grid==null?'Limited':'Ready',
-   [live.battery==null?'Battery power missing':powerBalance().state,live.present==null?'Grid status unknown':live.present?'Grid connected':'Grid offline',live.grid==null?'Import unknown':''].filter(Boolean).join(' · '));
+ add('Power flow',meterGap()||live.battery==null||live.present==null||live.grid==null?'Limited':'Ready',
+   [live.battery==null?'Battery power missing':powerBalance().state,live.present==null?'Grid status unknown':live.present?'Grid connected':'Grid offline',live.grid==null?'Import unknown':'',meterGap()].filter(Boolean).join(' · '));
  add('Sun events',live.missingSun||live.notes.some(n=>n.startsWith('Sun times'))?'Limited':'Ready',live.missingSun?'Solar excluded':'Sunrise and sunset');
  const source=score?.selected==='adaptive'?'Adaptive':'Home Assistant';
  add('Solar forecast',!x.pv_known||!x.tom_known||r?.source==='unavailable'||r?.source==='forecast_power_now'?'Limited':'Ready',source+(x.tom_known?'':' · Tomorrow missing'));
@@ -1864,7 +1901,7 @@ return {readPower(packet){
  live=packet;renderHealth();
  if(view==='overview'){
    $('batteryState').textContent=powerBalance().state;
-   ssBanner();renderPower();
+   ssBanner();renderPower();gridExplanation();
  }
 },stop(){clearTimeout(pendingPreview);sequence++;stopSky();cancelAnimationFrame($('future')._move)},refresh(packet){
  const dirty=!equalConfig(getForm(),applied);

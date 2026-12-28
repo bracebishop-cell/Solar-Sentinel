@@ -257,6 +257,22 @@ with sync_playwright() as pw:
         assert run("!d.body.innerText.includes('Check the geyser breaker')")
         run("nav('overview')")
         assert run("el('command').textContent!=='Check equipment'")
+        # A small overnight reserve miss should not turn a normal morning red.
+        run("""e=>{
+          Object.assign(e.inputs,{raw:681,steady:681,heater:0,pv:200,pv_known:true,
+             battery_w:352,grid:0,grid_live_w:0,soc:32,minute:350});
+          Object.assign(e.result,{start:350,base:669,reduce_in:1332,next_w:669});
+          Object.assign(e.result.expected,{ok:false,grid:null,low:22,overloaded:false,geyser_ok:true});
+          e.settings.goal=25;e.settings.gridLevel=20;
+          e.load_banner={detected:false};e.result.planned.ok=true;
+          frameUpdate(e);nav('overview');
+        }""",morning)
+        pg.wait_for_timeout(200)
+        assert run("el('deadline').textContent==='On track' && el('planKey').hidden && el('holdKey').style.getPropertyValue('--key')==='#63dab1'")
+        assert run("el('ssLoadBanner').innerText.includes('129 W meter difference')")
+        run("""()=>{const e=structuredClone(engine);e.result.expected.grid=1400;
+             e.result.expected.low=19;frameUpdate(e);nav('overview')}""")
+        assert run("el('reason').textContent.includes('tomorrow at 04:02') && !el('planKey').hidden")
         morning["inputs"]["battery_w"] = 758
         run("e=>{frameUpdate(e);nav('overview')}", morning)
         pg.wait_for_timeout(200)
@@ -416,7 +432,7 @@ with sync_playwright() as pw:
         assert run("el('set-geyserWatts').value==='3000'")
         run("el('entityButton').click()")
         assert run(
-            "card.shadowRoot.querySelector('dialog').innerText.includes('switch.geyser_circuit_breaker')"
+            "card.shadowRoot.querySelector('dialog').innerText.includes(card.ids.breaker)"
         )
         assert not errors, errors
         ctx.close()

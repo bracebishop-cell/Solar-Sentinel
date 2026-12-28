@@ -116,3 +116,18 @@ if __name__ == "__main__":
     print(
         result["n"], "morning paths in", round(perf_counter() - started, 3), "seconds"
     )
+
+
+def test_load_noise_can_go_both_ways_without_removing_held_appliance():
+    x = morning(minute=1200, raw=3600, steady=3600, ranToday=True)
+    p = M.train({}, IDS, CFG, NOW)
+    p["spread"] = 300
+    fc = M.calculate(x, CFG, p)
+    rows = [(1200, 1260, 0, 3600, 700, 0, 0), (1260, 1275, 0, 3600, 700, 0, 0)]
+    samples = []
+    for path, _, _ in mc._paths(rows, x, CFG, p, fc, 357, 1, 200):
+        keep, cut = path[-1][-2:]
+        assert abs(cut - keep - 2900) < 1e-6
+        samples.append(CFG.get("inverterLimit", 12000) - keep)
+    assert min(samples) < 3600 < max(samples)
+    assert abs(sum(samples) / len(samples) - 3600) < 80
