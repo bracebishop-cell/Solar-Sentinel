@@ -1,7 +1,7 @@
 {
   "domain": "solar_sentinel",
   "name": "Solar Sentinel",
-  "version": "5.0.2",
+  "version": "5.1.0",
   "config_flow": true,
   "single_config_entry": true,
   "documentation": "https://github.com/bracebishop-cell/Solar-Sentinel",
@@ -11,6 +11,7 @@
     "recorder",
     "sun",
     "frontend",
+    "panel_custom",
     "http",
     "websocket_api"
   ],

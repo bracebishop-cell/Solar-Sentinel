@@ -1,14 +1,14 @@
-Solar Sentinel 5.0.2 for Home Assistant
+Solar Sentinel 5.1.0 for Home Assistant
 
 1. Install or update the integration with HACS. For manual installation copy the complete custom_components/solar_sentinel folder into /config/custom_components/.
 2. Restart Home Assistant. Add Solar Sentinel under Devices & services if this is a new installation.
-3. Refresh your browser or reopen the phone app. The dashboard card type is custom:solar-sentinel.
+3. Refresh your browser or reopen the phone app. Open Solar Sentinel from the sidebar or go to /solar-sentinel. Existing custom:solar-sentinel cards still work.
 4. In Settings, check shared assignments, battery capacity, charge limit and inverter power. Save once in Home Assistant.
 
-The card needs the v4 integration. Existing engine settings are retained. Re-enter any edits that were only saved in the old browser. Daily heating remains under your existing controls.
+Existing engine settings are retained. Re-enter any edits that were only saved in the old browser. Daily heating remains under your existing controls.
 
-Check v5.0.2 at the bottom of Settings. Confirm the assigned power and cumulative energy sensors, geyser breaker, automatic-run helper and ran-today helper. The Haldex Engine uses the supplied schedule in SAST. It cannot guarantee a start on low-solar days.
+Check v5.1.0 at the bottom of Settings. Confirm the assigned power and cumulative energy sensors, geyser breaker, automatic-run helper and ran-today helper. The Haldex Engine uses the supplied schedule in SAST. It cannot guarantee a start on low-solar days.
 
-Power flow is always visible below the battery graph. Check the Battery power and Grid voltage assignments in Settings. This inverter reports negative watts when charging. Use Status for diagnostics and Accuracy for the shared forecast source.
+Power flow appears beside the graph on wide screens and below it on phones. Check the Battery power and Grid voltage assignments in Settings. This inverter reports negative watts when charging. Use Status for diagnostics and Accuracy for the shared forecast source.
 
 Settings → Monte Carlo → Compare only is the default. Select Off to stop simulations or Use for guidance to allow earlier deadlines. Choose the success target and save to Home Assistant. Early probabilities are estimates. No changes to your automations are required.

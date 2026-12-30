@@ -4,6 +4,7 @@
 
 | Symptom | Check first |
 | --- | --- |
+| Solar Sentinel is missing from the sidebar | Confirm v5.1.0 or later is installed. Restart Home Assistant, refresh the app and open `/solar-sentinel`. Check whether your profile hides the sidebar item. If the route fails, check integration logs for an existing panel using that URL. |
 | Home Assistant cannot find the custom card | Confirm the integration is loaded under Devices & services. Restart after installation, refresh the browser or fully reopen the app. Check that the YAML uses `custom:solar-sentinel`. |
 | The card is waiting for readings | Open **Status**. Verify battery charge in percent and total demand in W or kW. Check that both sensors have numeric states. |
 | Battery power appears reversed | Compare a known charging period with your inverter’s sign convention. Check the assigned battery power entity. |

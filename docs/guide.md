@@ -8,10 +8,12 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the dashboard or completely reopen the companion app. Verify **v5.0.1** at the bottom of Settings. The integration adds the card automatically.
+3. Refresh the browser or reopen the companion app and open **Solar Sentinel** in the sidebar. Verify **v5.1.0** at the bottom of Settings.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
-Add this card to a dashboard tab.
+The integration registers `/solar-sentinel` automatically. On wide screens, the forecast and power flow sit side by side. On phones, the forecast appears first. Use the menu button to open the Home Assistant sidebar. The panel and optional card share the same engine and administrator-managed settings.
+
+To keep a shortcut on another dashboard, add a button with a Navigate action pointing to `/solar-sentinel`. To embed the full card instead, use this YAML.
 
 ```yaml
 type: custom:solar-sentinel
@@ -53,7 +55,7 @@ After seven usable days, the model can widen uncertainty up to 1.75 times its in
 
 The Haldex Engine estimates when to reduce household demand so the geyser can start and the battery can still cover the night. If running a heavy load delays the earliest start, the Solar tab shows when to reduce to avoid that delay. A missed or late start is flagged even if battery charge looks good.
 
-The model uses the supplied schedule in SAST. It does not read changes to automation YAML. It follows the noon check and an upward crossing above 89% before 16:00. It plans for a full 90 minutes by 17:00, so 15:30 is the latest recommended start. A 45-minute manual run does not replace the daily automatic run. The forecast is recalculated each minute. Conditions can change.
+The model uses the supplied schedule in SAST. It does not read changes to automation YAML. It follows the noon check and an upward crossing above 89% before 16:00. It plans for a full 90 minutes by 17:00, so 15:30 is the latest recommended start. Measured energy equal to five minutes at the configured element power counts toward the daily check. The 45-minute manual timer and the automatic schedule remain independent, so the forecast still accounts for another possible automatic start. The forecast is recalculated each minute. Conditions can change.
 
 The engine projects the battery minute by minute. It tests each candidate load duration with the usual hourly household demand after the cutoff. It simulates the scheduled load only when eligible and checks grid use, the morning reserve and the inverter limit. An integer SOC sensor is projected to reach 90% for the above-89 trigger. A battery already high after a missed noon check needs another crossing. The spare power budgets and load checks apply the same start and finish limits.
 
@@ -79,7 +81,7 @@ Solar Sentinel compares the Home Assistant forecast with an adaptive version. Th
 
 ## Changes from 3.7
 
-- The Haldex Engine runs in Home Assistant. The overview, accuracy page, solar charts, settings preview and load check use that model. A working v4 integration is required. Standalone card-only predictions have been retired.
+- The Haldex Engine runs in Home Assistant. The overview, accuracy page, solar charts, settings preview and load check use that model. The integration must be running. Standalone card-only predictions have been retired.
 - Shared HA settings take precedence. Existing settings saved to the engine are retained. Old browser-only edits need to be entered once in HA. YAML `entities` are available as an explicit import via **Change assigned entities → Reset to card → Save to HA**. The integration Options form uses the same assignments. A stale draft from another device cannot overwrite newer settings.
 - Missing geyser power or energy never blocks the card. An off breaker and a valid 0 W reading allow unchanged idle readings. During an active timer, an unchanged power reading from that run may be used as an estimate if it fits the household load. A plausible change in cumulative energy takes priority over an older reading. The Solar tab and Status identify the source. It keeps measured heating progress, accounts for partial cycles and uses recent observations when possible. With no trustworthy heating history or readings, load recommendations are withheld while the graph remains available. Daily heating is an estimate. Nothing changes its schedule.
 - The next rising and setting events determine daylight. The Sun state can lag at the horizon. Valid times are cached for up to 36 hours and rolled forward during brief outages. With no valid times the model excludes solar and waits for the integration to recover. If battery level or household load is missing, all tabs stay open. Missing readings show a dash. Any previous graph is labelled historical and load advice returns automatically with a fresh forecast.

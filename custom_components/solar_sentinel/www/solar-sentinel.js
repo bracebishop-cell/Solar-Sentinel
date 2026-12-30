@@ -632,7 +632,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v5.0.2</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v5.1.0</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>
@@ -1954,7 +1954,7 @@ class SolarSentinel extends HTMLElement{
   const root=this.attachShadow({mode:'open'});
   root.innerHTML='<style>:host{display:block;color:#f3f5fa;background:#0c0e12}iframe{display:block;width:100%;height:calc(100vh - var(--header-height,56px));height:calc(100dvh - var(--header-height,56px));min-height:400px;border:0}</style><iframe title="Solar Sentinel"></iframe>';
   this.edit=mappingUI(this);this.frame=root.querySelector('iframe');
-  this.frame.onload=()=>{if(!this.frame.contentDocument?.getElementById('overview'))return;this.ready=true;this.app=null;this.update()};
+  this.frame.onload=()=>{if(!this.frame.contentDocument?.getElementById('overview'))return;this.preparePanel?.(this.frame.contentDocument);this.ready=true;this.app=null;this.update()};
  }
  setConfig(c){
   const overrides=c.entities||{};
@@ -2115,3 +2115,93 @@ if(!customElements.get('solar-sentinel')){
  customElements.define('solar-sentinel',SolarSentinel);
  (window.customCards=window.customCards||[]).push({type:'solar-sentinel',name:'Solar Sentinel',description:'Live battery forecast and spare solar power.'});
 }
+
+
+// HA loads the same versioned module for the sidebar and the Lovelace card.
+// Only this element owns the full-height layout and HA drawer control.
+class SolarSentinelPanel extends SolarSentinel {
+ constructor(){
+  super();
+  this.setConfig({});
+  this.stylePanel();
+ }
+ stylePanel(){
+  const style=document.createElement('style');
+  style.textContent=':host{height:100vh;height:calc(100dvh - var(--safe-area-inset-top,0px) - var(--safe-area-inset-bottom,0px));min-height:0;overflow:hidden}iframe{height:100%;min-height:0}';
+  this.shadowRoot.append(style);
+ }
+ preparePanel(doc){
+  const style=doc.createElement('style');
+  style.textContent=`
+   html{scroll-padding-top:120px}
+   body{min-height:100dvh;background:radial-gradient(ellipse at 32% 0%,#19232c66,transparent 45%),var(--bg)}
+   header{position:sticky;top:0;z-index:20;background:#101216f5;backdrop-filter:blur(16px)}
+   .wrap{width:calc(100% - clamp(28px,5vw,88px));max-width:1840px}
+   header .wrap{gap:12px}
+   header .logo{margin-right:auto}
+   header .pair{margin-left:auto}
+   #drawerToggle{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;color:#e2e9ef}
+   #drawerToggle:hover{background:#ffffff10}
+   #solarDetails{min-width:0}
+   @media(min-width:1000px){
+    #overview:not([hidden]){display:grid;grid-template-columns:minmax(0,1.65fr) minmax(380px,1fr);align-items:start;gap:20px;margin:18px 0 26px}
+    #overview .overviewGrid{min-width:0;align-content:start;gap:18px;margin:0}
+    #overview .hero,#overview #solarDetails,#overview #ssOutlookRow{margin:0}
+    #overview #solarDetails{padding:clamp(16px,1.5vw,26px)}
+    #solarDetails .powercard{max-width:none}
+    #solarDetails .rangeVals{display:flex;flex-direction:column;gap:0}
+    #solarDetails .rangeVals>div{display:grid;grid-template-columns:1fr auto;text-align:left;padding:8px 0;border-top:1px solid var(--line)}
+    #solarDetails .rangeVals b{grid-column:2;grid-row:1/3;font-size:20px;align-self:center}
+    #solarDetails .rangeVals small{min-height:0}
+    #future{height:clamp(275px,36dvh,540px)}
+    #ssLoadBanner:not([hidden]){display:flex;align-items:center;gap:24px;padding:14px 20px}
+    #ssLoadBanner div{gap:14px}
+    #ssLoadBanner p{margin:0 0 0 auto;font-size:13px;text-align:right}
+   }
+   @media(max-width:999px){header .wrap{gap:6px}header nav{gap:12px}header nav .icon{display:none}}
+   @media(max-width:820px){
+    header .wrap{padding-top:6px;row-gap:0}
+    #drawerToggle{margin-left:-7px}
+    header nav button{min-height:46px}
+    main.wrap{padding-bottom:22px}
+    #overview .hero{border-radius:18px}
+   }
+   @media(max-width:480px){
+    header .logo svg{display:none}
+    header .logo{font-size:17px;letter-spacing:-.6px}
+    header .pair{gap:6px}
+    header #healthButton{min-height:36px;padding:6px 10px}
+    header #healthButton .icon{display:none}
+    header nav{gap:0}
+   }
+   @media(max-width:360px){
+    header .logo{font-size:15px}
+    header .wrap{column-gap:3px}
+    #feedStatus{font-size:10px}
+    #healthButton{font-size:11px}
+   }
+  `;
+  doc.head.append(style);
+  const button=doc.createElement('button');
+  button.id='drawerToggle';
+  button.type='button';
+  button.setAttribute('aria-label','Toggle Home Assistant sidebar');
+  button.innerHTML='<svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  button.onclick=()=>this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
+  doc.querySelector('header .wrap').prepend(button);
+  const wide=doc.defaultView.matchMedia('(min-width:1000px)');
+  const outlook=doc.getElementById('ssOutlookRow');
+  const arrange=()=>{
+   if(wide.matches)doc.querySelector('.overviewGrid').append(outlook);
+   else doc.querySelector('#solarDetails .risk').before(outlook);
+  };
+  arrange();
+  wide.addEventListener('change',arrange);
+  this.dropLayout=()=>wide.removeEventListener('change',arrange);
+ }
+ disconnectedCallback(){
+  this.dropLayout?.();
+  super.disconnectedCallback();
+ }
+}
+if(!customElements.get('solar-sentinel-panel'))customElements.define('solar-sentinel-panel',SolarSentinelPanel);

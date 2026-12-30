@@ -14,7 +14,7 @@
 [![Install via Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bracebishop-cell&repository=Solar-Sentinel&category=integration)
 [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bracebishop-cell&repository=Solar-Sentinel&category=integration)
 
-[Quick start](#quick-start) · [User guide](docs/guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Release notes](releases/v5.0.1.md)
+[Quick start](#quick-start) · [User guide](docs/guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Release notes](releases/v5.1.0.md)
 
 </div>
 
@@ -37,14 +37,11 @@ Solar Sentinel runs in Home Assistant and uses South African Standard Time. The 
 
 1. Use the HACS link above or add `https://github.com/bracebishop-cell/Solar-Sentinel` under **HACS → Custom repositories → Integration**.
 2. Download **Solar Sentinel**, restart Home Assistant and [add the integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=solar_sentinel). If upgrading, keep your existing entry.
-3. Refresh the browser or reopen the companion app. Edit a dashboard, choose **Add card → Manual**, and paste this YAML.
-
-```yaml
-type: custom:solar-sentinel
-```
-
-4. Open the card’s **Settings → Change assigned entities** as an administrator. Start with battery percentage and total household demand including heating. Check solar production, forecast readings, battery capacity, charge limit, grid threshold, morning reserve and inverter limits. Select **Save to HA**.
+3. Refresh the browser or reopen the companion app. Select **Solar Sentinel** in the Home Assistant sidebar or open `/solar-sentinel`. No dashboard YAML is needed.
+4. Open **Settings → Change assigned entities** as an administrator. Start with battery percentage and total household demand including heating. Check solar production, forecast readings, battery capacity, charge limit, grid threshold, morning reserve and inverter limits. Select **Save to HA**.
 5. Check the live readings against your inverter before relying on the countdown. Settings are shared across dashboards.
+
+Existing cards still work. To embed an optional card on another dashboard, choose **Add card → Manual** and enter `type: custom:solar-sentinel`.
 
 [Manual installation and upgrades](docs/guide.md#install-or-upgrade) · [Sensor units and learning](docs/guide.md#inputs-and-learning) · [Dashboard options and services](docs/guide.md#dashboard-and-services)
 

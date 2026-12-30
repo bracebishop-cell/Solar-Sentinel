@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 import voluptuous as vol
-from homeassistant.components import websocket_api
+from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 _LOGGER = logging.getLogger(__name__)
 DOMAIN = "solar_sentinel"
 KEY = "solar_sentinel.engine"
+PANEL_PATH = "solar-sentinel"
 PLATFORMS = [Platform.SENSOR]
 
 
@@ -92,6 +93,7 @@ async def async_setup_entry(hass, entry):
         websocket_api.async_register_command(hass, _ws_preview)
         domain_data["ws_registered"] = True
 
+    url = f"/{DOMAIN}_static/solar-sentinel.js?v={VERSION}"
     www_path = Path(__file__).parent / "www"
     if not domain_data.get("static_registered"):
         try:
@@ -104,7 +106,6 @@ async def async_setup_entry(hass, entry):
                     )
                 ]
             )
-            url = f"/{DOMAIN}_static/solar-sentinel.js?v={VERSION}"
             add_extra_js_url(hass, url)
             domain_data["static_registered"] = True
             _LOGGER.info("Solar Sentinel card registered at %s", url)
@@ -116,12 +117,31 @@ async def async_setup_entry(hass, entry):
             ) from err
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if not domain_data.get("panel_registered"):
+        try:
+            await panel_custom.async_register_panel(
+                hass,
+                PANEL_PATH,
+                "solar-sentinel-panel",
+                sidebar_title="Solar Sentinel",
+                sidebar_icon="mdi:solar-power",
+                module_url=url,
+                embed_iframe=False,
+                require_admin=False,
+            )
+        except Exception:
+            # Keep the existing card and forecast available on a route conflict.
+            _LOGGER.exception("Cannot add the /solar-sentinel sidebar panel")
+        else:
+            domain_data["panel_registered"] = True
     return True
 
 
 async def async_unload_entry(hass, entry):
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
+        if hass.data.get(DOMAIN, {}).pop("panel_registered", False):
+            frontend.async_remove_panel(hass, PANEL_PATH)
         hass.data.get(DOMAIN, {}).pop("series_payload", None)
         hass.data.get(DOMAIN, {}).pop("forecast", None)
     return ok

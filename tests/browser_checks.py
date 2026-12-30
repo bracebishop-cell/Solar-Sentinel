@@ -437,4 +437,48 @@ with sync_playwright() as pw:
         assert not errors, errors
         ctx.close()
         print("Dashboard passed", width)
+    # The actual HA panel is constructed without Lovelace setConfig.
+    page = b.new_page(viewport={"width": 1440, "height": 980})
+    issues = []
+    page.on("pageerror", lambda err: issues.append(str(err)))
+    page.set_content('<style>html,body{height:100%;margin:0}</style>')
+    page.add_script_tag(content=source, type="module")
+    page.wait_for_function("!!customElements.get('solar-sentinel-panel')")
+    page.evaluate("""e=>{
+      Date.now=()=>e.ts*1000;
+      window.opened=0;
+      document.addEventListener('hass-toggle-menu',()=>opened++);
+      window.panel=document.createElement('solar-sentinel-panel');
+      panel.hass={connected:true,states:{'sensor.solar_sentinel':{attributes:{engine:e}}},
+        user:{is_admin:true},services:{solar_sentinel:{configure:{}}}};
+      document.body.append(panel);
+      window.doc=()=>panel.frame.contentDocument;
+    }""", morning)
+    page.wait_for_function("panel.ready && panel.app")
+    for width in (1440, 1000, 850, 390, 320, 1280):
+        page.set_viewport_size({"width": width, "height": 980})
+        page.wait_for_function("""()=>doc().documentElement.clientWidth===innerWidth &&
+            !!doc().querySelector('.overviewGrid #ssOutlookRow')===(innerWidth>=1000)""")
+        page.wait_for_timeout(160)
+        if os.getenv("SS_CAPTURE"):
+            page.screenshot(path=f"/tmp/panel-{width}.png")
+        assert page.evaluate("""()=>{
+          const d=doc(), hero=d.querySelector('.hero').getBoundingClientRect(),
+            power=d.querySelector('#solarDetails').getBoundingClientRect();
+          return panel.frame.offsetHeight===innerHeight &&
+            d.documentElement.scrollWidth<=innerWidth &&
+            (innerWidth>=1000?power.left>=hero.right:power.top>=hero.bottom-1) &&
+            d.getElementById('deadline').textContent==='09:23';
+        }"""), width
+    page.evaluate("doc().getElementById('drawerToggle').click()")
+    assert page.evaluate("opened===1")
+    page.evaluate("doc().getElementById('healthButton').click()")
+    assert page.evaluate("doc().getElementById('health').open")
+    page.evaluate("""()=>{doc().getElementById('closeHealth').click();panel.remove()}""")
+    assert page.evaluate("panel.app===null")
+    page.evaluate("document.body.append(panel)")
+    page.wait_for_function("panel.ready && panel.app")
+    assert page.evaluate("doc().querySelectorAll('#drawerToggle').length===1")
+    assert not issues, issues
+    print("Sidebar dashboard passed")
     b.close()
