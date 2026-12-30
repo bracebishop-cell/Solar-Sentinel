@@ -632,7 +632,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v5.1.0</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v5.1.1</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>
@@ -1868,7 +1868,7 @@ function render(){
  document.querySelector('.title').hidden=view==='overview';
  document.querySelector('footer').hidden=view==='overview';
  $('warnings').hidden=!live.notes.length||(!waiting&&view!=='solar');$('warnings').textContent=live.notes.join(' ');
- $('feedStatus').textContent=(live.notes.length?'Limited':'Live')+(view==='overview'&&!waiting?' · '+stamp(o.start):'');
+ $('feedStatus').textContent=(live.notes.length?'Limited':'Live')+(view==='overview'&&!waiting&&innerWidth>380?' · '+stamp(o.start):'');
  $('feedStatus').style.color=live.notes.length?gold:mint;
  if(waiting){
    renderWaiting();
@@ -2138,9 +2138,10 @@ class SolarSentinelPanel extends SolarSentinel {
    header{position:sticky;top:0;z-index:20;background:#101216f5;backdrop-filter:blur(16px)}
    .wrap{width:calc(100% - clamp(28px,5vw,88px));max-width:1840px}
    header .wrap{gap:12px}
-   header .logo{margin-right:auto}
+   header .logo{margin-right:auto;white-space:nowrap}
+   header .logo svg{display:block;flex:none;pointer-events:none}
    header .pair{margin-left:auto}
-   #drawerToggle{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;color:#e2e9ef}
+   #drawerToggle{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;color:#e2e9ef}
    #drawerToggle:hover{background:#ffffff10}
    #solarDetails{min-width:0}
    @media(min-width:1000px){
@@ -2167,18 +2168,27 @@ class SolarSentinelPanel extends SolarSentinel {
     #overview .hero{border-radius:18px}
    }
    @media(max-width:480px){
-    header .logo svg{display:none}
-    header .logo{font-size:17px;letter-spacing:-.6px}
+    header .logo svg{display:block;width:25px;height:24px}
+    header .logo{font-size:17px;letter-spacing:-.6px;gap:7px}
     header .pair{gap:6px}
     header #healthButton{min-height:36px;padding:6px 10px}
     header #healthButton .icon{display:none}
     header nav{gap:0}
    }
    @media(max-width:360px){
-    header .logo{font-size:15px}
+    header .logo{font-size:15px;gap:4px}
+    header .logo svg{width:22px;height:21px}
     header .wrap{column-gap:3px}
     #feedStatus{font-size:10px}
-    #healthButton{font-size:11px}
+    header #healthButton{font-size:11px;padding-inline:6px}
+   }
+   @media(max-width:380px){
+    header #feedStatus{white-space:nowrap}
+    header .logo{font-size:15px;gap:4px}
+    header .wrap{column-gap:3px}
+   }
+   @media(max-width:340px){
+    header #feedStatus{display:none}
    }
   `;
   doc.head.append(style);

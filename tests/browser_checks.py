@@ -455,11 +455,17 @@ with sync_playwright() as pw:
       window.doc=()=>panel.frame.contentDocument;
     }""", morning)
     page.wait_for_function("panel.ready && panel.app")
-    for width in (1440, 1000, 850, 390, 320, 1280):
+    for width in (1440, 1000, 850, 430, 390, 375, 355, 320, 1280):
         page.set_viewport_size({"width": width, "height": 980})
         page.wait_for_function("""()=>doc().documentElement.clientWidth===innerWidth &&
             !!doc().querySelector('.overviewGrid #ssOutlookRow')===(innerWidth>=1000)""")
         page.wait_for_timeout(160)
+        assert page.evaluate("""()=>{
+          const box=q=>doc().querySelector(q).getBoundingClientRect();
+          const menu=box('#drawerToggle'), logo=box('header .logo svg'), title=box('header .logo');
+          return menu.width>=44 && logo.width>=20 && menu.right<=logo.left &&
+            title.right<=box('header .pair').left+1 && box('#healthButton').right<=innerWidth;
+        }"""), width
         if os.getenv("SS_CAPTURE"):
             page.screenshot(path=f"/tmp/panel-{width}.png")
         assert page.evaluate("""()=>{

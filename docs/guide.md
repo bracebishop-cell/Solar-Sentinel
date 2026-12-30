@@ -8,7 +8,7 @@ A local Home Assistant battery forecast for South Africa. See when to reduce the
 
 1. In HACS, add `https://github.com/bracebishop-cell/Solar-Sentinel` as an **Integration** custom repository. Install Solar Sentinel or update an existing installation.
 2. Restart Home Assistant. On a first installation add **Solar Sentinel** under **Settings → Devices & services**. Existing installations should keep their config entry.
-3. Refresh the browser or reopen the companion app and open **Solar Sentinel** in the sidebar. Verify **v5.1.0** at the bottom of Settings.
+3. Refresh the browser or reopen the companion app and open **Solar Sentinel** in the sidebar. Verify **v5.1.1** at the bottom of Settings.
 4. An administrator can edit **Settings → Change assigned entities** and **Save to HA**. Verify battery capacity, maximum charge, morning target, grid threshold and power limits. Changes affect the forecast on every device.
 
 The integration registers `/solar-sentinel` automatically. On wide screens, the forecast and power flow sit side by side. On phones, the forecast appears first. Use the menu button to open the Home Assistant sidebar. The panel and optional card share the same engine and administrator-managed settings.
