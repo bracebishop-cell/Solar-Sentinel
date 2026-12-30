@@ -595,7 +595,34 @@ async def simulation_modes():
     assert m.Forecast(store, store.value, {}).settings["mcMode"] == "off"
 
 
+async def measured_heating():
+    Clock.clock = datetime(2026, 12, 22, 15, 43, tzinfo=m.ZONE)
+    h = HA()
+    h.data = {}
+    h.sample()
+    s = m.Forecast(Store(), {}, {})
+    s.hass = h
+    for k in ("breaker", "autoRun", "ranToday"):
+        h.states[s.ids[k]] = NS(state="off", attributes={}, last_changed=Clock.clock)
+    await s.tick()
+    assert s.last["result"]["heat"]["scheduled"]
+    h.states[s.ids["energy"]].state = "403.25"
+    await s.tick()
+    assert s.last["result"]["heat"]["meteredWh"] == 2250
+    assert s.last["result"]["heat"]["state"] == "Heating recorded"
+    restored = m.Forecast(Store(), s.durable(), {})
+    restored.hass = h
+    h.states[s.ids["energy"]].state = "unavailable"
+    await restored.tick()
+    assert restored.last["result"]["heat"]["state"] == "Heating recorded"
+    Clock.clock += timedelta(days=1)
+    h.sample()
+    await restored.tick()
+    assert restored.last["result"]["heat"]["scheduled"]
+
+
 if __name__ == "__main__":
+    asyncio.run(measured_heating())
     asyncio.run(simulation_modes())
     asyncio.run(active_cycle())
     asyncio.run(active_cycle(stop=True))

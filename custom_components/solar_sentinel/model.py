@@ -272,7 +272,7 @@ def record_solar(history, now, x, p, c):
             if w:
                 raw = w * x["tom"] / total
                 cap = (
-                    c.get("pvPeak", 12000)
+                    hourly_limits(p, c)[h]
                     * max(0, min(60, x["sunset"] - 60 * h, 60 * (h + 1) - x["sunrise"]))
                     / 60
                 )
@@ -300,7 +300,7 @@ def record_solar(history, now, x, p, c):
                 hour = target // 60
                 daylight = min(60, target + 60 - x["sunrise"], x["sunset"] - target)
                 return min(
-                    c.get("pvPeak", 12000) * daylight / 60,
+                    hourly_limits(p, c)[hour] * daylight / 60,
                     weights[hour] * x["rem"] * factor / total,
                 )
             curve, _, _ = forecast_daylight_curve(
@@ -309,6 +309,20 @@ def record_solar(history, now, x, p, c):
             return sum(curve[target - minute : target - minute + 60]) / 60
 
         save(start + target * 60, "today", estimate(1), estimate(learned))
+
+
+def hourly_limits(p, c):
+    """Limit central estimates to demonstrated output for each SAST hour."""
+    peak = c.get("pvPeak", 12000)
+    observed = p.get("hourlyMax") or [None] * 24
+    return [min(v, peak) if valid(v) and v > 0 else peak for v in observed]
+
+
+def daily_power(x, c, p, wh, shape=None):
+    shape = shape or active_shape(p)
+    _, total = solar_weights(shape, x["sunrise"], x["sunset"])
+    limits = hourly_limits(p, c)
+    return [min(limits[h], value * wh / total) for h, value in enumerate(shape)]
 
 
 def solar_weights(shape, rise, sunset):
@@ -477,6 +491,8 @@ def train(rows, ids, c, now, solar_history=None):
         "series": [round(x) if x is not None else None for x in nights],
         "shape": learned_shape,
         "shapeCounts": shape_counts,
+        # Sustained output, never instantaneous peaks or curtailed hours.
+        "hourlyMax": [max(v) if len(v) >= 5 and max(v) > 0 else None for v in pv_hours],
         "shapeSource": shape_source,
         "trained": int(now.timestamp()),
     }
@@ -546,7 +562,7 @@ LAST_START = OFF - AUTO_MIN
 
 
 def schedule(x, c, p):
-    """A manual timer does not satisfy the separate daily automatic run."""
+    """Account for measured heating independently of the HA schedule."""
     start = x["minute"]
     switch = x.get("breaker")
     auto = x.get("autoRun")
@@ -562,8 +578,12 @@ def schedule(x, c, p):
     done = (
         ran is True or (active and auto is True) or assumed or x.get("autoSeen", False)
     )
-    pending = not done and not x["predawn"] and start < CLOSE
     watts = c.get("geyserWatts", 3000)
+    # Five equivalent minutes exclude brief toggles and standby draw.
+    measured = x.get("metered_wh") or 0
+    credited = not done and measured >= watts / 12
+    possible_start = not done and not x["predawn"] and start < CLOSE
+    pending = possible_start and not credited
     age = x.get("breakerAge", 0)
     duration = MANUAL_MIN if manual else AUTO_MIN
     remaining = max(0, duration - age) if on else 0
@@ -587,6 +607,8 @@ def schedule(x, c, p):
         ran is True and not x.get("autoSeen") and not (x.get("used") or 0)
     ):
         state = "Check run"
+    elif credited:
+        state = "Heating recorded"
     elif done:
         state = "Run recorded"
     elif x["predawn"]:
@@ -608,6 +630,8 @@ def schedule(x, c, p):
         state=state,
         unverified=unverified,
         scheduled=pending,
+        optionalStart=possible_start and credited,
+        meteredWh=measured,
         manual=manual,
         running=on,
         uncertain=(unverified and (pending or on or x.get("used") is None))
@@ -649,11 +673,11 @@ def calculate(
     ]
     profile = shape or active_shape(p)
     curve, source, target = forecast_daylight_curve(x, c, p, profile)
-    _, total = solar_weights(profile, rise, sunset)
     next_energy = (x["tom"] if day else x["rem"]) * p["factor"] * c["weather"] / 100
     pv_cap = c.get("pvPeak", 12000)
     inverter = c.get("inverterLimit", 12000)
     charge_limit = c.get("chargeLimit") or float("inf")
+    tomorrow_w = daily_power(x, c, p, next_energy, profile)
     heat = schedule(x, c, p)
     pending = heat["scheduled"]
     # The aircon may have just started. Do not smooth away the new load.
@@ -694,7 +718,7 @@ def calculate(
         pv = 0
         if rise <= t % 1440 + 0.5 < sunset:
             if t >= 1440:
-                pv = min(pv_cap, profile[h] * next_energy / total)
+                pv = tomorrow_w[h]
             elif i < len(curve):
                 pv = curve[i]
                 # Blend back from measured shortfall over fifteen minutes.
@@ -746,7 +770,7 @@ def calculate(
                 pv = min(pv_cap, pv * (1 + scenario * p["solarSpread"]))
             if scenario < 0:
                 hot = possible
-            if pending and trigger is None and t < CLOSE:
+            if (pending or heat["optionalStart"]) and trigger is None and t < CLOSE:
                 # Use 90% for projected whole-percent reports. A live fractional
                 # reading above 89 already satisfies the HA numeric condition.
                 high = b > 89 if (i == 0 or above or not whole_readings) else b >= 90
@@ -1024,17 +1048,26 @@ def forecast_daylight_curve(x, c, p, shape=None):
     shape_wh = sum(weights) / 60
     rem = x.get("rem")
     rem = rem if valid(rem) and rem > 0 else 0
-    pv_cap = c.get("pvPeak", 12000)
+    limits = hourly_limits(p, c)
+
+    def bounded(scale):
+        return [min(limits[(t0 + i) // 60], w * scale) for i, w in enumerate(weights)]
+
     if rem > 0:
         target = rem * factor * weather
         if shape_wh > 0:
             scale = target / shape_wh
-            curve = [min(pv_cap, w * scale) for w in weights]
+            curve = bounded(scale)
         else:
             # Shape has no daylight left: spread the remaining energy evenly.
             n = max(1, len(weights))
-            curve = [min(pv_cap, target * 60 / n)] * len(weights)
-        return curve, "remaining_today", target
+            curve = [
+                min(limits[t // 60], target * 60 / n)
+                if sunrise <= t + 0.5 < sunset
+                else 0
+                for t in range(t0, t1)
+            ]
+        return curve, "remaining_today", sum(curve) / 60
     if x.get("rem_known") and x.get("rem") == 0:
         return [0.0] * len(weights), "remaining_today", 0.0
     fpow = x.get("fpow")
@@ -1042,7 +1075,7 @@ def forecast_daylight_curve(x, c, p, shape=None):
         hour_now = shape[(t0 // 60) % 24] or 0
         ref = hour_now if hour_now > 0 else (sum(weights) / len(weights))
         scale = fpow * factor * weather / ref if ref > 0 else 0
-        curve = [min(pv_cap, w * scale) for w in weights]
+        curve = bounded(scale)
         return curve, "forecast_power_now", sum(curve) / 60
     return [], "unavailable", 0.0
 
@@ -1171,7 +1204,10 @@ def tomorrow_outlook(x, p, c, result):
     if x.get("sun_missing"):
         remaining = None
     elif x["predawn"]:
-        remaining = x["rem"] * scale if x.get("rem_known", True) else None
+        remaining = None
+        if x.get("rem_known", True):
+            power = daily_power(x, c, p, x["rem"] * scale)
+            remaining = sum(solar_weights(power, x["sunrise"], x["sunset"])[0])
     elif x["minute"] >= x["sunset"]:
         remaining = 0
     else:
@@ -1184,12 +1220,10 @@ def tomorrow_outlook(x, p, c, result):
     wh = tomorrow * scale if known else None
     peak = None
     if wh is not None and not x.get("sun_missing"):
-        shape = active_shape(p)
-        weights, total = solar_weights(shape, x["sunrise"], x["sunset"])
-        daylight = [v for v, weight in zip(shape, weights, strict=True) if weight > 0]
-        if daylight or wh == 0:
-            power = max(daylight, default=0) * wh / total
-            peak = round(min(c.get("pvPeak", 12000), power) / 1000, 2)
+        power = daily_power(x, c, p, wh)
+        weights, _ = solar_weights(power, x["sunrise"], x["sunset"])
+        wh = sum(weights)
+        peak = round(max((v for v, w in zip(power, weights) if w), default=0) / 1000, 2)
     return dict(
         remaining_kwh=round(remaining / 1000, 2) if remaining is not None else None,
         solar_kwh=round(wh / 1000, 2) if wh is not None else None,

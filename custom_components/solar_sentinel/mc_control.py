@@ -29,13 +29,15 @@ def _refresh(cache, minute, x, fc):
         if abs(x[key] - previous[key]) >= limit:
             return True
     return any(
-        x.get(key) != previous.get(key)
+        (fc["heat"].get("optionalStart") if key == "meter_credit" else x.get(key))
+        != previous.get(key)
         for key in (
             "predawn",
             "breaker",
             "autoRun",
             "ranToday",
             "autoSeen",
+            "meter_credit",
             "heater_source",
             "rem_known",
             "tom_known",
@@ -83,7 +85,11 @@ def evaluate(minute, x, c, p, fc, traces, history, cache):
             # Keep random streams stable across small changes in the same five minutes.
             scale = mc_learning.report(learning)["scale"]
             result = monte.simulate(x, c, p, fc, traces, seed=minute // 5, scale=scale)
-            cache = (minute, dict(x), result)
+            cache = (
+                minute,
+                dict(x, meter_credit=fc["heat"].get("optionalStart")),
+                result,
+            )
         at, _, result = cache
         scores = mc_learning.update(
             learning, minute, x, fc, result if fresh else None, c

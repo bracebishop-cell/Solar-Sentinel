@@ -813,6 +813,20 @@ class Forecast(SensorEntity):
             meter = {}
         # Retain measured progress across restarts. Integrate observed power
         # only across consecutive samples while the cumulative meter is down.
+        # Separate verified meter progress from estimated heater watts. A
+        # same-day first reading is a lower bound if Recorder missed midnight.
+        total_wh = x["energy_wh"]
+        origin = meter.get("origin")
+        if not valid(origin):
+            origin = total_wh
+        if valid(total_wh) and valid(origin) and total_wh < origin:
+            origin = total_wh
+        verified = x["used"]
+        if verified is None and valid(total_wh) and valid(origin):
+            delta = total_wh - origin
+            if 0 <= delta < 30000:
+                verified = delta
+        x["metered_wh"] = max(meter.get("metered_wh") or 0, verified or 0)
         previous = meter.get("used")
         gap = minute - meter.get("minute", minute)
         # Only compare measured cumulative totals, never an integrated estimate
@@ -847,6 +861,8 @@ class Forecast(SensorEntity):
         x["autoSeen"] = bool(meter.get("autoSeen") or (x["autoRun"] and x["breaker"]))
         self.data["meter"] = dict(
             autoSeen=x["autoSeen"],
+            origin=origin,
+            metered_wh=x["metered_wh"],
             date=now.date().isoformat(),
             used=x["used"],
             minute=minute,

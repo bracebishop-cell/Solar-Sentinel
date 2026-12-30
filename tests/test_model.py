@@ -757,3 +757,49 @@ def test_tomorrow_peak_uses_full_day_shape_even_before_sunrise():
     assert outlook(sun_missing=True)["peak_kw"] is None
     settings["pvPeak"] = 2400
     assert outlook()["peak_kw"] == 2.4
+
+
+def test_manual_heating_counts_once_but_can_still_auto_start():
+    p = M.train({}, IDS, CFG, NOW)
+    x = morning(
+        minute=943,
+        raw=894,
+        steady=894,
+        soc=83,
+        pv=2734,
+        rem=6050,
+        metered_wh=2250,
+        used=2250,
+    )
+    fc = M.calculate(x, CFG, p)
+    assert fc["heat"]["state"] == "Heating recorded"
+    assert not fc["heat"]["scheduled"] and fc["expected"]["geyser_ok"]
+    assert fc["heat"]["remaining"] == 0
+    assert M.schedule(dict(x, metered_wh=249), CFG, p)["scheduled"]
+    assert M.schedule(dict(x, metered_wh=0, meter_estimated=True), CFG, p)["scheduled"]
+    assert M.schedule(dict(x, minute=1030), CFG, p)["state"] == "Heating recorded"
+    noon = dict(x, minute=720, soc=90)
+    assert M.calculate(noon, CFG, p)["expected"]["geyser_start"] == 720
+    assert (
+        M.calculate(dict(noon, ranToday=True), CFG, p)["expected"]["geyser_start"]
+        is None
+    )
+
+
+def test_hourly_solar_ceiling_uses_sustained_generation():
+    rows = {IDS["pv"]: [], IDS["soc"]: []}
+    for d in range(1, 8):
+        t = (
+            NOW.replace(hour=9, minute=0, second=0, microsecond=0) - timedelta(days=d)
+        ).timestamp()
+        rows[IDS["pv"]].append(dict(start=t, mean=4091 if d < 7 else 6100, max=7100))
+        rows[IDS["soc"]].append(dict(start=t, max=70 if d < 7 else 90))
+    p = M.train(rows, IDS, CFG, NOW)
+    assert p["hourlyMax"][9] == 4091 and p["hourlyMax"][10] is None
+    x = morning(minute=1091, tom=95000)
+    tr = {}
+    fc = M.calculate(x, CFG, p, trace=tr)
+    assert all(row[2] == 4091 for row in tr["expected"] if 1980 <= row[0] < 2040)
+    curve, _, wh = M.forecast_daylight_curve(dict(x, minute=540, rem=95000), CFG, p)
+    assert max(curve[:60]) == 4091 and wh == sum(curve) / 60
+    assert M.tomorrow_outlook(x, p, CFG, fc)["solar_kwh"] < 95

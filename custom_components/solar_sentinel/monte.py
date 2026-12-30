@@ -187,7 +187,7 @@ def _run(path, x, c, fc, cut, band=None):
         headroom = kw if keep else rw
         if headroom < 0:
             ok = False
-        if pending and trigger is None and t < CLOSE:
+        if (pending or heat.get("optionalStart")) and trigger is None and t < CLOSE:
             # Apply HA's noon test and subsequent upward crossing only.
             high = (
                 above if t == start else (b > 89 if above or not integer else b >= 90)
@@ -215,7 +215,7 @@ def _run(path, x, c, fc, cut, band=None):
                     t = trigger
             if trigger is not None:
                 hot_end = trigger + on_minutes
-            elif t >= LAST_START and band is None:
+            elif pending and t >= LAST_START and band is None:
                 return False
         if trigger is not None and t < trigger + AUTO_MIN and headroom < element:
             ok = False

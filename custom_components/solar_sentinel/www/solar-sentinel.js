@@ -632,7 +632,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v5.0.1</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v5.0.2</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>
@@ -1547,6 +1547,7 @@ function renderHeat(r){
  $('cycleCard').hidden=!box.hidden;
  $('cycle').textContent=h.state;
  $('cycleNote').textContent=h.running?(h.manual?'Manual timer':'Automatic timer')+' · about '+duration(h.activeMinutes)+' remaining':
+   h.state==='Heating recorded'?kwh(h.meteredWh/1000)+' measured today'+(h.optionalStart?' · Automatic start still possible.':''):
    h.state==='Switched off'?'No more heating is planned today.':
    h.state==='Before sunrise'?'The daily start check begins with the daylight forecast.':
    h.unverified?'Based on the available readings.':'The daily run was registered. Water temperature is not measured.';
