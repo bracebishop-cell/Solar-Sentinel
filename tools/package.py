@@ -34,6 +34,8 @@ def build():
         require((root / name).is_file(), f"Missing {name}")
     for theme in ("", "dark_"):
         for kind in ("icon", "logo"):
+            if theme and kind == "icon":
+                continue  # The same square symbol works on both backgrounds.
             for scale in (1, 2):
                 path = root / "brand" / (theme + kind + ("@2x" if scale == 2 else "") + ".png")
                 png = path.read_bytes()
@@ -42,7 +44,7 @@ def build():
                 if kind == "icon":
                     require(w == h == 256 * scale, path)
                 else:
-                    require(w > h and h == 100 * scale, path)
+                    require(w > h and h == 128 * scale, path)
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", root], text=True)
     files = [Path(s) for s in tracked.split("\0") if s]
     for p in root.rglob("*"):
