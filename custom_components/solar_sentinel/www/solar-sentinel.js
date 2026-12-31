@@ -1,4 +1,11 @@
 // Solar Sentinel • Local Home Assistant forecast dashboard
+// Generated from the dashboard mark by tools/branding.py. HA applies the theme colour.
+const sunrisePath = "M5.2174 12.7826A6.7826 6.7826 0 0 1 18.7826 12.7826ZM2.6087 13.4870L21.3913 13.4870A0.8609 0.8609 0 0 1 21.3913 15.2087L2.6087 15.2087A0.8609 0.8609 0 0 1 2.6087 13.4870ZM5.2174 16.6174L18.7826 16.6174A0.8609 0.8609 0 0 1 18.7826 18.3391L5.2174 18.3391A0.8609 0.8609 0 0 1 5.2174 16.6174ZM8.8696 19.7478L15.1304 19.7478A0.8609 0.8609 0 0 1 15.1304 21.4696L8.8696 21.4696A0.8609 0.8609 0 0 1 8.8696 19.7478ZM12.8609 3.3913L12.8609 5.4783A0.8609 0.8609 0 0 1 11.1391 5.4783L11.1391 3.3913A0.8609 0.8609 0 0 1 12.8609 3.3913ZM4.7826 5.9130L6.3479 7.4782A0.8609 0.8609 0 0 1 5.1304 8.6957L3.5652 7.1305A0.8609 0.8609 0 0 1 4.7826 5.9130ZM20.4348 7.1305L18.8696 8.6957A0.8609 0.8609 0 0 1 17.6521 7.4782L19.2174 5.9130A0.8609 0.8609 0 0 1 20.4348 7.1305Z";
+(window.customIcons ??= {})["solar-sentinel"] = {
+  async getIcon(name) {
+    if (name === "sunrise") return { viewBox: "0 0 24 24", path: sunrisePath };
+  }
+};
 const TEMPLATE=String.raw`<!doctype html>
 <html lang="en-ZA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Solar Sentinel · Battery forecast</title>
 <!-- Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
@@ -136,7 +143,6 @@ nav{gap:32px}.title{margin:24px 0 20px}.context{color:#bdc3ce;font-size:13px}.co
 .skyTimes span{display:flex;align-items:center;gap:7px}.skyTimes svg{color:#ffcf65;width:16px}.skyTimes span+span svg{color:#a9cbfa}
 .skyTimes b{font-weight:400;color:#eff4fa}
 #overview .scene .hintline{max-width:58%;text-shadow:0 1px 4px #0a1426}.scene .eyebrow,.scene .number{text-shadow:0 1px 4px #10131766}
-.logo svg path:first-child{stroke:#ffd55c}.logo svg path+path{fill:#ffd55c}
 nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 @media(max-width:540px){.skyTimes{font-size:11px;flex-wrap:wrap}.skyTimes span{gap:4px}#overview .scene .hintline{max-width:64%}.skyTimes svg{width:14px}}
 @media(max-width:370px){.skyTimes{font-size:10px}.skyTimes svg{display:none}}
@@ -424,7 +430,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
  </style></head>
 <body>
 <header><div class="wrap row">
-<div class="logo"><svg viewBox="0 0 42 38" fill="none" aria-hidden="true"><path d="M3 23H39M8 29H34M15 35H27M21 2V6M6 8L9 11M36 8L33 11" stroke="#ff5357" stroke-width="3.3" stroke-linecap="round"/><path d="M8 20a13 13 0 0 1 26 0Z" fill="#ff5357"/></svg>Solar Sentinel</div>
+<div class="logo"><svg viewBox="0 0 42 38" fill="none" aria-hidden="true"><path d="M3 23H39M8 29H34M15 35H27M21 2V6M6 8L9 11M36 8L33 11" stroke="#ffd55c" stroke-width="3.3" stroke-linecap="round"/><path d="M8 20a13 13 0 0 1 26 0Z" fill="#ffd55c"/></svg>Solar Sentinel</div>
 <nav aria-label="Dashboard"><button data-view="overview" aria-current="page" aria-selected="true"><i data-i="grid"></i>Overview</button><button data-view="solar"><i data-i="sun"></i>Solar</button><button data-view="accuracy"><i data-i="activity"></i>Accuracy</button><button data-view="settings"><i data-i="sliders"></i>Settings</button></nav>
 <div class="pair"><span class="tag" id="feedStatus">Home Assistant</span><button class="help" id="healthButton" aria-label="Backend status" aria-haspopup="dialog"><i data-i="activity"></i>Status</button></div>
 </div></header>
@@ -632,7 +638,7 @@ nav button[data-view=solar] .icon,.tile .item .icon.solarIcon{color:#ffd15a}
 </form>
 </section>
 <div hidden role="status" id="notice"></div>
-<footer><span>Solar Sentinel <span id="ssVersion">v5.1.1</span></span><button data-help>How it works</button></footer>
+<footer><span>Solar Sentinel <span id="ssVersion">v5.1.2</span></span><button data-help>How it works</button></footer>
 </main>
 <dialog id="health" aria-labelledby="healthTitle"><div class="row"><h2 id="healthTitle">Backend status</h2><button id="closeHealth" aria-label="Close"><i data-i="close"></i></button></div>
 <p id="healthTime"></p><div id="checks"></div><p id="healthNotes"></p></dialog>

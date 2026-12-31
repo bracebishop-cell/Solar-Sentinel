@@ -443,6 +443,9 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda err: issues.append(str(err)))
     page.set_content('<style>html,body{height:100%;margin:0}</style>')
     page.add_script_tag(content=source, type="module")
+    page.wait_for_function("!!window.customIcons?.['solar-sentinel']")
+    mark = page.evaluate("window.customIcons['solar-sentinel'].getIcon('sunrise')")
+    assert mark["viewBox"] == "0 0 24 24" and mark["path"].count("M") == 7
     page.wait_for_function("!!customElements.get('solar-sentinel-panel')")
     page.evaluate("""e=>{
       Date.now=()=>e.ts*1000;

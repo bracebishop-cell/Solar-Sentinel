@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/bracebishop-cell/Solar-Sentinel/main/custom_components/solar_sentinel/brand/icon.png" width="88" height="88" alt="Solar Sentinel icon">
+<img src="https://raw.githubusercontent.com/bracebishop-cell/Solar-Sentinel/main/custom_components/solar_sentinel/brand/icon@2x.png?v=5.1.2" width="88" height="88" alt="Solar Sentinel icon">
 
 # Solar Sentinel
 

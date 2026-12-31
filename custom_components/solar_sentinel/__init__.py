@@ -124,7 +124,7 @@ async def async_setup_entry(hass, entry):
                 PANEL_PATH,
                 "solar-sentinel-panel",
                 sidebar_title="Solar Sentinel",
-                sidebar_icon="mdi:solar-power",
+                sidebar_icon="solar-sentinel:sunrise",
                 module_url=url,
                 embed_iframe=False,
                 require_admin=False,
