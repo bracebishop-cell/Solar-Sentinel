@@ -5,3 +5,13 @@ __pycache__/
 /Solar-Sentinel-v*.zip
 /Solar-Sentinel-v*.zip.sha256
 .pytest_cache/
+*.py[cod]
+.ruff_cache/
+.venv/
+.env
+.env.*
+secrets.yaml
+.storage/
+*.log
+/dist/
+/verify/

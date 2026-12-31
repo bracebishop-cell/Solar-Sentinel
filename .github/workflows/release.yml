@@ -1,0 +1,109 @@
+name: Integration checks and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable version to publish, including v
+        type: string
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hacs/action@main
+        with:
+          category: integration
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: home-assistant/actions/hassfest@master
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify integration and installation archive
+        run: |
+          set -euo pipefail
+          python tools/package.py
+          (cd dist && sha256sum -c *.sha256)
+          python -m pip install pytest playwright
+          python -m playwright install --with-deps chromium
+          python -m pytest tests
+          python tests/adapter_checks.py
+          node --check custom_components/solar_sentinel/www/solar-sentinel.js
+          python tests/browser_checks.py
+          python tests/check_package.py
+  release:
+    needs: [checks, hacs, hassfest]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: stable-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Publish a new manifest version and verify the downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          REQUESTED: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=custom_components/solar_sentinel/manifest.json
+          version=$(jq -er .version "$manifest")
+          tag="v$version"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            old=$(git show "$BEFORE:$manifest" | jq -er .version)
+            if [[ "$old" == "$version" ]]; then
+              echo 'No version change'
+              exit 0
+            fi
+            test "$(printf '%s\n' "$old" "$version" | sort -V | tail -1)" = "$version"
+          else
+            test "$tag" = "$REQUESTED"
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          for ref in "$version" "$tag"; do
+            if git show-ref --verify --quiet "refs/tags/$ref"; then
+              test "$(git rev-parse "$ref^{commit}")" = "$GITHUB_SHA"
+              test "$ref" = "$tag"
+            fi
+          done
+          python tools/package.py
+          (cd dist && sha256sum -c *.sha256)
+
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --latest \
+              --title "Solar Sentinel $tag" --notes-file "releases/$tag.md" dist/*
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh release view "$tag" --json isDraft,isPrerelease,url | jq -e 'select(.isDraft == false and .isPrerelease == false)'
+          gh release download "$tag" --dir verify
+          for file in dist/*; do cmp "$file" "verify/$(basename "$file")"; done
+          (cd verify && sha256sum -c *.sha256 && unzip -tq *.zip)
